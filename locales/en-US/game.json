@@ -313,7 +313,8 @@
       "replaceAlly": "Replace amulet/ally",
       "artifactType": "Artifact",
       "itemType": "Item",
-      "cannotRecruitAlly": "This hero cannot recruit that ally."
+      "cannotRecruitAlly": "This hero cannot recruit that ally.",
+      "allyRecruitmentNotice": "Allies must be recruited immediately. They cannot go into a backpack; dismissed or replaced allies leave this game permanently."
     },
     "itemChip": {
       "slotLabels": {
