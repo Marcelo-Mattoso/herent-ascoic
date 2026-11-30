@@ -1,6 +1,5 @@
 /** Resumo curto do playtest SOLO: observação, nunca aprovação/balanceamento automático. */
 import type { DungeonReportData } from "./dungeonReportHtml";
-import { classifyTrial } from "./dungeonBenchmark";
 
 const names: Readonly<Record<string, string>> = {
   very_easy: "Muito Fácil", easy: "Fácil", normal: "Normal",
