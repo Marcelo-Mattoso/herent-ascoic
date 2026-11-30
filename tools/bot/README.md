@@ -70,13 +70,13 @@ npm run dev
 
 Acesse **http://localhost:5173/leveling-report**.
 
-**No segundo terminal — relatório completo, sem filtros parciais:**
+**No segundo terminal — relatório completo (continua disponível para auditorias antigas):**
 
 ~~~bash
 npm run bot:leveling-report
 ~~~
 
-O ensaio descobre automaticamente todos os heróis e as expansões habilitadas **com chefe próprio**. Para cada herói solo, executa as cinco dificuldades e os **três perfis** com **10 seeds por padrão**. Com 16 heróis e 3 expansões, a matriz contém **16 × 3 × 3 × 5 × 10 = 7.200 partidas** (antes, cinco perfis geravam 12.000). Não foi aumentado `runs` nem `maxSteps`. Novas expansões e heróis aumentam a matriz automaticamente; não há `--heroes`, `--expansions`, `--profiles` ou `--difficulties` no relatório completo. Esse benchmark usa **um chefe por expansão**; campanha de seis fases e chefe final requerem outro plano futuro.
+O ensaio descobre automaticamente todos os heróis e as expansões habilitadas **com chefe próprio**. Para cada herói solo, executa as cinco dificuldades e os **três perfis** com **10 seeds por padrão**. Com 16 heróis e 3 expansões, a matriz contém **16 × 3 × 3 × 5 × 10 = 7.200 partidas** (antes, cinco perfis geravam 12.000). Não foi aumentado `runs` nem `maxSteps`. Novas expansões e heróis aumentam a matriz automaticamente; para reduzir o ensaio use os novos filtros `--heroes`, `--expansions`, `--profiles` e `--difficulties`. Esse benchmark usa **um chefe por expansão**; campanha de seis fases e chefe final requerem outro plano futuro.
 
 O resultado de cada execução individual fica em **`tools/bot/runs/dungeon-<data>/report.json`** (ignorado pelo Git). Já o comando **`npm run audit`** mantém os resultados da auditoria de habilidades (`skill-audit.json` e `skill-audit.html`) e, caso aprovada, a simulação (`report.json`, `config.json`, `manifest.json`, `trials.jsonl`) na mesma pasta `tools/bot/runs/audit-<data-hora>/`. Ele inclui percentuais por herói, dificuldade e expansão, todas as partidas, impasses e a auditoria das cartas. Os arquivos `config.json` e `trials.jsonl` são apenas checkpoints privados para retomar um relatório interrompido; não são enviados ao site.
 
@@ -96,7 +96,7 @@ npm run bot:leveling-report -- --dry-run
 npm run bot:leveling-report -- --output tools/bot/runs/dungeon-PASTA-EXISTENTE --resume
 ~~~
 
-Os parâmetros aceitos são `--runs N`, `--seed N`, `--max-steps N`, `--output pasta`, `--resume` e `--dry-run`. `--runs` altera somente a quantidade de seeds; **nunca reduz a quantidade de heróis, expansões, perfis ou dificuldades**.
+Os parâmetros aceitos são `--runs N`, `--seed N`, `--max-steps N`, `--output pasta`, `--resume`, `--dry-run`, `--quick-solo` e os filtros CSV `--heroes`, `--expansions`, `--profiles` e `--difficulties`. `--runs` altera somente a quantidade de seeds, enquanto os filtros reduzem independentemente as dimensões. O modo `--quick-solo` usa 5 seeds e apenas Power Player, sem afetar o `npm run audit`. Um `--runs` ou `--profiles` explícito prevalece sobre o preset.
 
 ### Auditoria estática rápida, também em JSON
 
@@ -264,3 +264,24 @@ npm run audit
 ```
 
 Executar apenas no computador local. Não rodar em CI.
+
+
+## P0.3 — playtest rápido de heróis solo (sem balanceamento)
+
+O objetivo é checar se **cada herói consegue terminar sozinho cada expansão**. Não há testes cooperativos, aprovação automática por meta percentual, alterações de cartas ou tentativas de eliminar os impasses conhecidos.
+
+```powershell
+# 16 heróis × 3 expansões × 5 dificuldades × 5 seeds × 1 perfil = 1.200 partidas
+npm run bot:leveling-report -- --quick-solo
+
+# Um herói em uma expansão, cinco dificuldades, cinco seeds = 25 partidas
+npm run bot:leveling-report -- --quick-solo --heroes hero_crimson_barbarian --expansions fornalha-sombria
+
+# Comparação dos três perfis com poucas seeds; apenas se desejar
+npm run bot:leveling-report -- --quick-solo --heroes hero_rift_rogue --expansions castelo-horizonte-infindo --profiles casual,power-player,explorer --runs 3
+
+# Prévia da quantidade de partidas sem jogar
+npm run bot:leveling-report -- --quick-solo --dry-run
+```
+
+Cada execução grava `report.json` e o novo `solo-playtest.md` com tabelas **por expansão e perfil**, um herói por linha e cinco dificuldades nas colunas. Células têm **V/D/I** (vitórias, derrotas, impasses), com amostra explícita. Dificuldades difíceis/pesadelo são observacionais. Números 100%/75%/50% (combatentes) e 75%/50%/25% (demais) são referências de design, não travas matemáticas; 80–90% no Muito Fácil é jogável. O `--quick-solo` não muda o comportamento das IAs, apenas seleciona quantas partidas executar.

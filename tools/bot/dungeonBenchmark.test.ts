@@ -43,6 +43,37 @@ describe("ensaio pareado de masmorra", () => {
 		expect(plan.every((item) => options.heroes.includes(item.heroId) && options.expansions.includes(item.expansionId))).toBe(true);
 	});
 
+  it("P0.3: executa somente heróis solo nos cinco níveis com cinco seeds, sem mudar defaults do audit", () => {
+    const config = parseDungeonReportArgs(["--quick-solo"]);
+    expect(config.benchmark.runs).toBe(5);
+    expect(config.benchmark.profiles).toEqual(["power-player"]);
+    expect(config.benchmark.difficulties).toEqual(defaultBenchmarkOptions().difficulties);
+    const plan = benchmarkPlan(config.benchmark);
+    expect(plan).toHaveLength(config.benchmark.heroes.length * config.benchmark.expansions.length * 5 * 5);
+    expect(defaultBenchmarkOptions().runs).toBe(10);
+    expect(defaultBenchmarkOptions().profiles).toHaveLength(3);
+  });
+
+  it("P0.3: filtra herói por alias, expansão, perfil e nível sem testes de grupo", () => {
+    const config = parseDungeonReportArgs([
+      "--heroes", "barbarian,hero_rift_rogue", "--expansions", "fornalha-sombria",
+      "--profiles", "casual,explorer", "--difficulties", "very_easy,normal",
+      "--runs", "3", "--quick-solo",
+    ]);
+    expect(config.benchmark.heroes).toEqual(["hero_crimson_barbarian", "hero_rift_rogue"]);
+    expect(config.benchmark.profiles).toEqual(["casual", "explorer"]);
+    const plan = benchmarkPlan(config.benchmark);
+    expect(plan).toHaveLength(2 * 1 * 2 * 2 * 3);
+    expect(plan.every(item => config.benchmark.heroes.includes(item.heroId))).toBe(true);
+  });
+
+  it("P0.3: recusa IDs desconhecidos e combinações duplicadas", () => {
+    expect(() => parseDungeonReportArgs(["--heroes", "hero_invented"])).toThrow();
+    expect(() => parseDungeonReportArgs(["--profiles", "casual,casual"])).toThrow();
+    expect(() => parseDungeonReportArgs(["--difficulties", "super_hard"])).toThrow();
+    expect(() => parseDungeonReportArgs(["--expansions", "not-an-expansion"])).toThrow();
+  });
+
 	it("usa Ímpeto inicial por dificuldade sem antecipar o Despertar da masmorra", () => {
 		const expansionId = "torre-grande-bruxa-caldeirao";
 		const heroId = "hero_crimson_barbarian";

@@ -31,6 +31,13 @@ export function parseBotDifficulty(value: string): GoldenSetup["difficulty"] {
 	throw new Error("--difficulty exige very_easy, easy, normal, hard ou nightmare.");
 }
 
+/** Alias ou identificador canônico; validação comum ao CLI solo e ao bot. */
+export function resolveBotHeroId(value: string): string {
+  const id = HERO_ALIASES[value] ?? value;
+  if (!BOT_HEROES.includes(id)) throw new Error("Herói desconhecido: " + value);
+  return id;
+}
+
 export function parseBotParty(value: string): string[] {
 	const heroes = value.split(",").map((entry) => HERO_ALIASES[entry.trim()] ?? entry.trim());
 	if (heroes.length < 1 || heroes.length > 4 || new Set(heroes).size !== heroes.length ||

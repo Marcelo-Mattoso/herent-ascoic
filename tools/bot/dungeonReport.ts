@@ -16,6 +16,11 @@ import {
 	summarizeBenchmark,
 } from "./dungeonBenchmark";
 import type { DungeonReportData } from "./dungeonReportHtml";
+import { BOT_HEROES } from "./play";
+import { BOT_PROFILES } from "./profiles";
+import { resolveBotHeroId } from "./profiles";
+import { BENCHMARK_DIFFICULTIES, benchmarkExpansionIds } from "./dungeonBenchmark";
+import { renderSoloPlaytestMarkdown } from "./soloPlaytest";
 
 interface CliOptions {
 	readonly benchmark: DungeonBenchmarkOptions;
@@ -33,20 +38,47 @@ function nonNegativeInt(flag: string, value: string | undefined, min: number): n
 	return n;
 }
 
+/** Seleção explícita de uma dimensão: sem IDs inválidos, repetidos ou listas vazias. */
+function selectList<T extends string>(flag: string, input: string | undefined,
+  allowed: readonly T[], normalize: (value: string) => string = value => value): T[] {
+  if (!input || input.startsWith("--")) throw new Error(flag + " exige IDs separados por vírgula.");
+  const selected = input.split(",").map(value => normalize(value.trim()));
+  if (selected.some(value => !value || !allowed.includes(value as T)))
+    throw new Error(flag + ": opção desconhecida. Válidas: " + allowed.join(", "));
+  if (new Set(selected).size !== selected.length)
+    throw new Error(flag + ": remova valores duplicados.");
+  return selected as T[];
+}
+
 export function parseDungeonReportArgs(args: readonly string[]): CliOptions {
 	const defaults = defaultBenchmarkOptions();
 	let benchmark: DungeonBenchmarkOptions = defaults;
 	let output: string | undefined;
 	let resume = false;
 	let dryRun = false;
+  let quickSolo = false;
+  let explicitRuns = false;
+  let explicitProfiles = false;
 	for (let i = 0; i < args.length; i++) {
 		const flag = args[i];
 		if (flag === "--") continue;
 		if (flag === "--resume") { resume = true; continue; }
 		if (flag === "--dry-run") { dryRun = true; continue; }
+    if (flag === "--quick-solo") { quickSolo = true; continue; }
 		const value = args[++i];
 		switch (flag) {
-			case "--runs": benchmark = { ...benchmark, runs: nonNegativeInt(flag, value, 1) }; break;
+			case "--runs":
+        explicitRuns = true;
+        benchmark = { ...benchmark, runs: nonNegativeInt(flag, value, 1) }; break;
+      case "--heroes":
+        benchmark = { ...benchmark, heroes: selectList(flag, value, BOT_HEROES, resolveBotHeroId) }; break;
+      case "--expansions":
+        benchmark = { ...benchmark, expansions: selectList(flag, value, benchmarkExpansionIds()) }; break;
+      case "--profiles":
+        explicitProfiles = true;
+        benchmark = { ...benchmark, profiles: selectList(flag, value, BOT_PROFILES) }; break;
+      case "--difficulties":
+        benchmark = { ...benchmark, difficulties: selectList(flag, value, BENCHMARK_DIFFICULTIES) }; break;
 			case "--seed": benchmark = { ...benchmark, seed: nonNegativeInt(flag, value, 0) }; break;
 			case "--max-steps": benchmark = { ...benchmark, maxSteps: nonNegativeInt(flag, value, 1) }; break;
 			case "--output": {
@@ -56,6 +88,12 @@ export function parseDungeonReportArgs(args: readonly string[]): CliOptions {
 			default: throw new Error(`Parâmetro desconhecido: ${flag}. Veja tools/bot/README.md`);
 		}
 	}
+  // Preset independente da ordem dos flags. O comando audit mantém seus defaults.
+  if (quickSolo) benchmark = {
+    ...benchmark,
+    ...(!explicitRuns ? { runs: 5 } : {}),
+    ...(!explicitProfiles ? { profiles: ["power-player"] as const } : {}),
+  };
 	if (!benchmark.heroes.length || !benchmark.expansions.length || !benchmark.profiles.length || !benchmark.difficulties.length)
 		throw new Error("Catálogo sem heróis, expansões, perfis ou dificuldades habilitados.");
 	if (benchmark.seed + benchmark.runs > 2_147_483_647)
@@ -100,6 +138,7 @@ function saveReport(dir: string, report: DungeonReportData): void {
 	// Only the versioned JSON is the report. config.json and trials.jsonl are
 	// private resumable checkpoints, not published report assets.
 	fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  fs.writeFileSync(path.join(dir, "solo-playtest.md"), renderSoloPlaytestMarkdown(report));
 }
 
 export function runDungeonReport(args: readonly string[]): string | null {
@@ -193,6 +232,7 @@ export function runDungeonReport(args: readonly string[]): string | null {
 	};
 	saveReport(dir, report);
 	console.log("\nRelatório JSON: " + path.join(dir, "report.json"));
+  console.log("Resumo solo: " + path.join(dir, "solo-playtest.md"));
 	console.log("Abra http://localhost:5173/leveling-report com npm run dev.");
 	console.log("Resultados gravados apenas localmente; nada é publicado no site.");
 	return dir;
