@@ -12,7 +12,12 @@ async function openAbilities(page: Page) {
 async function openHeroPanel(page: Page) {
 	const hero = page.locator('[data-tutorial-anchor="combat.hero"] .game-card');
 	await hero.click();
-	await hero.click();
+	await expect(page.locator(".game-hero-focus-popover")).toBeVisible();
+}
+
+async function selectHeroForAttack(page: Page) {
+	await page.locator('[data-tutorial-anchor="combat.hero"] .game-card').click();
+	await expect(page.locator('[data-tutorial-anchor="combat.enemy"]').first()).toHaveClass(/click-attention/);
 }
 
 async function completeAbilities(page: Page, viewportName: string) {
@@ -27,23 +32,29 @@ async function completeAbilities(page: Page, viewportName: string) {
 	await expect(page.locator(".skill-target-option")).toHaveCount(2);
 	await page.locator(".skill-target-option").first().click();
 	await expect(page.locator('[data-tutorial-step="hunter-attack"]')).toBeVisible();
+	await selectHeroForAttack(page);
 	await page.locator('[data-tutorial-anchor="combat.enemy"]').first().click();
+	await expect(page.locator(".game-dice-roll-action")).toBeVisible();
 	await page.locator(".game-dice-roll-action").click();
 	await expect(page.locator('[data-tutorial-step="fury-prepare"]')).toBeVisible();
 	await openHeroPanel(page);
 	await page.locator('[data-tutorial-anchor="hero.skill-action"]').click();
 	await expect(page.locator('[data-tutorial-step="fury-trigger"]')).toBeVisible();
+	await selectHeroForAttack(page);
 	await page.locator('[data-tutorial-anchor="combat.enemy"]').first().click();
 	await expect(page.locator(".flow-modal-overlay")).toHaveCount(0);
+	await expect(page.locator(".game-dice-roll-action")).toBeVisible();
 	await page.locator(".game-dice-roll-action").click();
 	await expect(page.locator('[data-tutorial-step="hero-power"]')).toBeVisible();
 	await openHeroPanel(page);
 	await page.locator('[data-tutorial-anchor="hero.power-action"]').click();
 	await expect(page.locator('[data-tutorial-step="passive-effect"]')).toBeVisible();
+	await expect(page.locator(".game-dice-roll-layer")).toHaveCount(0);
 	await expect(page.getByRole("status", { name: "Estado real das habilidades" })).toContainText("Encanto da Chama Baixa");
 	await page.screenshot({ path: `test-results/tutorial-abilities-passive-${viewportName}.png` });
 	await page.getByRole("button", { name: "Continuar" }).click();
 	await expect(page.locator('[data-tutorial-step="ability-limits"]')).toBeVisible();
+	await expect(page.locator(".game-dice-roll-layer")).toHaveCount(0);
 	await expect(page.getByRole("status", { name: "Estado real das habilidades" })).toContainText("limite atingido");
 	await page.getByRole("button", { name: "Continuar" }).click();
 	await expect(page.locator('[data-tutorial-step="abilities-completion"]')).toBeVisible();
@@ -51,6 +62,7 @@ async function completeAbilities(page: Page, viewportName: string) {
 	await expect(page.locator('[data-tutorial-step="ability-limits"][data-tutorial-review="true"]')).toBeVisible();
 	await page.getByRole("button", { name: "Retomar de onde parei" }).click();
 	await expect(page.locator('[data-tutorial-step="abilities-completion"]')).toBeVisible();
+	await expect(page.locator(".game-dice-roll-layer")).toHaveCount(0);
 	await page.screenshot({ path: `test-results/tutorial-abilities-completion-${viewportName}.png` });
 	await page.getByRole("button", { name: "Jogar agora" }).click();
 	await expect(page.getByRole("heading", { name: "Preparar Expedição" })).toBeVisible();
@@ -113,7 +125,9 @@ test("Arquivo IV: rever habilidades já usadas sem reiniciar o combate", async (
 	await page.getByRole("button", { name: "Retomar de onde parei" }).click();
 	await expect(page.locator('[data-tutorial-step="hunter-attack"]')).toBeVisible();
 	await expect(page.locator('[data-tutorial-review="true"]')).toHaveCount(0);
+	await selectHeroForAttack(page);
 	await page.locator('[data-tutorial-anchor="combat.enemy"]').first().click();
+	await expect(page.locator(".game-dice-roll-action")).toBeVisible();
 	await page.locator(".game-dice-roll-action").click();
 	await expect(page.locator('[data-tutorial-step="fury-prepare"]')).toBeVisible();
 });

@@ -9,6 +9,7 @@ import type { CardType } from "@/ui/components/Card";
 import { Modal } from "@/ui/components/Modal";
 import { PlaceholderArt } from "@/ui/components/PlaceholderArt";
 import { UI } from "@/ui/theme";
+import { artifactRitualDescription } from "@/ui/artifactRitualDescription";
 
 interface CardDetailModalProps {
 	cardId: string;
@@ -16,6 +17,8 @@ interface CardDetailModalProps {
 	onClose: () => void;
 	imageUrl?: string;
 	onUseItem?: () => void;
+	onUseArtifact?: () => void;
+	artifactUseReason?: string;
 }
 
 export function CardDetailModal({
@@ -24,6 +27,8 @@ export function CardDetailModal({
 	onClose,
 	imageUrl,
 	onUseItem,
+	onUseArtifact,
+	artifactUseReason,
 }: CardDetailModalProps) {
 	const card = getCardById(cardId);
 	const cardName = getCardName(cardId);
@@ -72,7 +77,7 @@ export function CardDetailModal({
 							);
 							return (
 								<>
-									<Row label="Dano" value={String(card.damage)} />
+									<Row label={translate("game:components.modals.cardDetailModal.damage")} value={String(card.damage)} />
 									{habilidade && (
 										<div>
 											<p
@@ -118,7 +123,7 @@ export function CardDetailModal({
 							);
 							return (
 								<>
-									<Row label="Dano" value={String(card.damage)} />
+									<Row label={translate("game:components.modals.cardDetailModal.damage")} value={String(card.damage)} />
 									<Row label="XP" value={String(card.xp)} />
 									{main && (
 										<p
@@ -129,7 +134,7 @@ export function CardDetailModal({
 										</p>
 									)}
 									{purple && (
-										<p className="text-xs italic" style={{ color: "#3D1A6E" }}>
+										<p className="text-xs italic" style={{ color: "#C4A1FF" }}>
 											{translate("game:components.modals.cardDetailModal.text003")}{" "}{renderSkillLabel(uiEngine, purple.ref)}
 										</p>
 									)}
@@ -143,7 +148,7 @@ export function CardDetailModal({
 							const main = roomSkills[0];
 							return (
 								<>
-									<Row label="Saídas" value={String(card.exits)} />
+									<Row label={translate("game:components.modals.cardDetailModal.exits")} value={String(card.exits)} />
 									<Row label="XP" value={String(card.xp ?? 0)} />
 									{main && (
 										<p
@@ -157,7 +162,7 @@ export function CardDetailModal({
 							);
 						})()}
 
-					{card?.type === "item" &&
+					{(card?.type === "item" || card?.type === "ally") &&
 						(() => {
 							const itemSkills = skillsOf(uiEngine, card.id);
 							const main = itemSkills[0];
@@ -167,12 +172,13 @@ export function CardDetailModal({
 							const canUseItem = !!onUseItem;
 							return (
 								<>
-									<Row label="Tipo" value={card.itemClass} />
-									{main && (
-										<p className="text-xs" style={{ color: UI.textPrimary }}>
-											{renderSkillLabel(uiEngine, main.ref)}
+									<Row label={translate("game:components.modals.cardDetailModal.type")} value={card.type === "ally" ? translate("game:components.inventarioGrupo.allyPermanent") : card.itemClass} />
+									{card.type === "ally" && <Row label={translate("game:components.modals.cardDetailModal.slot")} value={translate("game:components.modals.cardDetailModal.sharedSlot")} />}
+									{(card.type === "ally" ? itemSkills : main ? [main] : []).map(({ ref }, index) => (
+										<p key={ref.skillId + ":" + index} className="text-xs" style={{ color: UI.textPrimary }}>
+											{renderSkillLabel(uiEngine, ref)}
 										</p>
-									)}
+									))}
 									{canUseItem && (
 										<button
 											type="button"
@@ -200,17 +206,34 @@ export function CardDetailModal({
 						(() => {
 							const artSkills = skillsOf(uiEngine, card.id);
 							const main = artSkills[0];
-							return main ? (
-								<p className="text-xs" style={{ color: UI.textPrimary }}>
-									{renderSkillLabel(uiEngine, main.ref)}
-								</p>
-							) : null;
+							const ritualDescription = artifactRitualDescription(card.id);
+							return (
+								<>
+									{ritualDescription && <p className="text-xs" data-testid="artifact-ritual-description" style={{ color: UI.textPrimary }}>{ritualDescription}</p>}
+									{main && <p className="text-xs" style={{ color: UI.textPrimary }}>
+										{renderSkillLabel(uiEngine, main.ref)}
+									</p>}
+									{(onUseArtifact || artifactUseReason) && (
+										<button type="button" onClick={onUseArtifact}
+											disabled={!onUseArtifact} title={artifactUseReason}
+											style={{ marginTop: 8, width: "100%", padding: "8px 0",
+												background: onUseArtifact ? "#3B6D11" : "#565656",
+												color: "#E8F5DE", border: "none", borderRadius: 6, fontSize: 12,
+												fontWeight: 600, cursor: onUseArtifact ? "pointer" : "not-allowed" }}>
+											{translate("game:components.groupArtifactPanel.use")}
+										</button>
+									)}
+									{artifactUseReason && <small role="status" style={{ display: "block", marginTop: 5 }}>
+										{artifactUseReason}
+									</small>}
+								</>
+							);
 						})()}
 
 					{card?.type === "boss" && (
 						<>
 							<Row
-								label="Condição"
+								label={translate("game:components.modals.cardDetailModal.condition")}
 								value={getCardLocale(card.id)?.condition ?? "—"}
 							/>
 							{card.skills.map((ref) => {

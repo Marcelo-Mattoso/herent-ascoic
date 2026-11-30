@@ -1,4 +1,5 @@
 import type { ItemSlotType } from "@/core/projection/viewTypes";
+import { getCardById } from "@/core/data/cards";
 
 interface ItemTileProps {
 	slot: ItemSlotType;
@@ -12,10 +13,12 @@ const SLOT_COLORS: Record<ItemSlotType, { bg: string; border: string }> = {
 	hand1: { bg: "#FAC775", border: "#BA7517" },
 	hand2: { bg: "#FAC775", border: "#BA7517" },
 	amulet: { bg: "#ED93B1", border: "#8B1A4A" },
+	ally: { bg: "#B8D6E9", border: "#245A78" },
 };
 
 export function ItemTile({ slot, filled, item }: ItemTileProps) {
-	const colors = SLOT_COLORS[slot];
+	const colors = slot === "amulet" && item && getCardById(item)?.type === "ally"
+		? SLOT_COLORS.ally : SLOT_COLORS[slot];
 	return (
 		<div
 			title={item ?? ""}

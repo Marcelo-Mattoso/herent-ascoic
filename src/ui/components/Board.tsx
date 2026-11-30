@@ -32,6 +32,8 @@ import { HpBar } from "./HpBar";
 interface BoardProps {
 	tutorialMode?: boolean;
 	tutorialRevealEnabled?: boolean;
+	/** Oculta portais de dados apenas nas lições sem combate do tutorial. */
+	suppressDiceOverlay?: boolean;
 	onTutorialReveal?: () => void;
 	view: PlayerView;
 	focusedHeroId: string | null;
@@ -42,12 +44,14 @@ interface BoardProps {
 	onEnemyClick: (enemy: EnemyView) => void;
 	onRoomClick: () => void;
 	onCardDetail: (name: string, type: CardType) => void;
+	onArtifactUse: (artifactId: string, abilityId: string) => void;
 	// Ações de grupo
 	onRevealBoss: () => void;
 	onContinueExploration: () => void;
 	onResolve: () => void;
 	onConfirmDiceRoll?: (payload: { rollId: string; heroId: string; enemyId: string; heroResults: number[]; enemyResults: number[]; source: "physics" | "fallback" }) => void;
 	onSelectDie?: (side: "hero" | "enemy", index: number, value?: number) => void;
+	onCancelDiceSelection?: () => void;
 	roll: CombatRollResult | null;
 	combatAttackHintVisible?: boolean;
 	cardImageUrls?: CardImageUrls;
@@ -623,6 +627,7 @@ function ArtifactDisplayCard({
 export function Board({
 	tutorialMode = false,
 	tutorialRevealEnabled = false,
+	suppressDiceOverlay = false,
 	onTutorialReveal,
 	view,
 	focusedHeroId,
@@ -633,11 +638,13 @@ export function Board({
 	onEnemyClick,
 	onRoomClick,
 	onCardDetail,
+	onArtifactUse,
 	onRevealBoss,
 	onContinueExploration,
 	onResolve,
 	onConfirmDiceRoll,
 	onSelectDie,
+	onCancelDiceSelection,
 	roll,
 	combatAttackHintVisible = false,
 	cardImageUrls,
@@ -953,7 +960,7 @@ export function Board({
 					</div>
 				)}
 
-				{!pendingCombatDecision && (pendingPhysicalRoll || (roll?.physicalRollId && status === "RESOLVE_ATTACK" && !pendingDiceSelection && dismissedPhysicalRollId !== roll.physicalRollId)) && (
+				{!suppressDiceOverlay && !pendingCombatDecision && (pendingPhysicalRoll || (roll?.physicalRollId && status === "RESOLVE_ATTACK" && !pendingDiceSelection && dismissedPhysicalRollId !== roll.physicalRollId)) && (
 					<DiceRollOverlay
 						key={pendingPhysicalRoll?.id ?? roll?.physicalRollId}
 						pending={pendingPhysicalRoll}
@@ -962,7 +969,7 @@ export function Board({
 						onResolveAttack={resolveAttackWithAnimation}
 					/>
 				)}
-				{diceRollAnimation && !pendingCombatDecision && (
+				{!suppressDiceOverlay && diceRollAnimation && !pendingCombatDecision && (
 					<DiceRollOverlay
 						key={diceRollAnimation.key}
 						roll={diceRollAnimation.roll}
@@ -1003,6 +1010,7 @@ export function Board({
 									view.enemies.find((enemy) => enemy.id === roll.enemyId)
 										?.cardId ?? "",
 								)}
+								onCancel={onCancelDiceSelection}
 								onConfirm={(side, index, value) => {
 									if (pendingDiceSelection.action === "reroll" && pendingDiceSelection.deltaMax === undefined) {
 										setRerollingDie({ side, index });
@@ -1153,7 +1161,7 @@ export function Board({
 			</div>
 
 			{/* Footer do grupo */}
-			<BoardFooter view={view} onArtifactClick={onCardDetail} />
+			<BoardFooter view={view} onArtifactClick={onCardDetail} onArtifactUse={onArtifactUse} />
 			{attackAnimation && (
 				<CardAttackAnimation
 					key={attackAnimation.key}
