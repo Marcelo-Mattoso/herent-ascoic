@@ -10,11 +10,11 @@ import {
 
 describe("catálogo de cartas", () => {
 	it("carrega o total correto de cartas", () => {
-		expect(getAllCards().length).toBe(80);
+		expect(getAllCards().length).toBe(216);
 	});
 
-	it("retorna 8 heróis", () => {
-		expect(getHeroes().length).toBe(8);
+	it("retorna 16 heróis", () => {
+		expect(getHeroes().length).toBe(16);
 	});
 
 	it("getBoss retorna Azhakar", () => {

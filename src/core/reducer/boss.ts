@@ -1,6 +1,8 @@
 import { HERO_ABILITY_IDS } from "../data/heroAbilityIds";
 import { checkBossCondition } from "../rules/conditions";
-import { inlineBossHitBonus, inlineBossDamageReduction, markInlineBossSkillsUsed } from "../rules/bossSkills";
+import { inlineBossHitBonus, inlineBossFirstAttackHitBonus, inlineBossDamageReduction, markBossFirstAttackUsed, markInlineBossSkillsUsed, isInlineBossSkill } from "../rules/bossSkills";
+import { recordAbilityExecution, effectKinds } from "../abilities/trace";
+import { remainingBossRitualBonus } from "../rules/bossRitual";
 import { resolveSkillWindow } from "../skills/resolveSkillWindow";
 import { drainStack } from "../effects/resolver";
 import { decrementRoundsModifiers, removeComponent, tickModifierDurations } from "../ecs/world";
@@ -22,12 +24,14 @@ import type { EnemyState } from "../state/enemyState";
 import type { GameState } from "../state/gameState";
 import type { HeroState } from "../state/heroState";
 import { applyDamage } from "../systems/damageSystem";
+import { resolvePoisonRound } from "../rules/poison";
+import { resolveDamageOverTimeRound, clearDamageOverTime } from "../rules/damageOverTime";
 import { recordEvent } from "../events/record";
 import { log } from "./utils";
-import { cardById, cardName, skillsOf } from "../gameEngine";
+import { cardById, cardName, skillsOf, abilityGrants } from "../gameEngine";
 import type { GameEngine, GameHandler } from "../gameEngine";
 import type { Action } from "../actions/types";
-import { activeEnemies, partyHeroIds } from "./legal";
+import { activeEnemies } from "./legal";
 
 import { awakeningOf, enemiesOf, heroesOf, recordOfEnemy, spawnEnemy, scopedFlagOf, withScopedFlag, withWorld, worldOf, pendingTriggerInterruptOf, pendingSkillChoiceOf, pendingSkillTargetOf } from "../state/access";
 import { beginCombat, beginRound } from "../state/lifecycle";
@@ -121,6 +125,21 @@ function formatDamageBonusNote(
 	return ` [dano ${baseDamage}→${damage}: ${parts.join(", ")}]`;
 }
 
+/** Proveniência para habilidades inline: as regras continuam inalteradas. */
+function recordInlineBossAbility(
+  engine: GameEngine, before: GameState, after: GameState,
+  boss: EnemyState, skillId: string, trigger: string,
+): GameState {
+  const definition = skillsOf(engine, boss.cardId).find(entry => entry.def.id === skillId)?.def;
+  const grantId = abilityGrants(engine, boss.cardId).find(g => g.abilityId === skillId)?.id ??
+    "unresolved:" + boss.cardId + ":" + skillId;
+  return recordAbilityExecution(before, after, {
+    abilityId: skillId, grantId, sourceCardId: boss.cardId,
+    sourceEntityId: boss.id, trigger, targets: [boss.id],
+    declaredKinds: effectKinds(definition?.effect), outcome: "inline",
+  });
+}
+
 // ─── REVEAL_BOSS ─────────────────────────────────────────────────────────────
 
 export function handleRevealBoss(engine: GameEngine, state: GameState): GameState {
@@ -133,15 +152,15 @@ export function handleRevealBoss(engine: GameEngine, state: GameState): GameStat
 	const hasBonusArtifact = bossCard.artifactBonus &&
 		gameOf(state).groupArtifacts.some((artifact) => artifact.cardId === bossCard.artifactBonus?.artifactId);
 	const lifeBase = hasBonusArtifact ? bossCard.artifactBonus!.lifeBase : bossCard.lifeBase;
-	const totalLife = lifeBase + awakeningOf(state) * (bossCard.scaling?.lifePerAwakening ?? 2);
-	const totalHitBonus = bossCard.hitBonusBase + awakeningOf(state) * (bossCard.scaling?.hitBonusPerAwakening ?? 1);
+	const totalLife = lifeBase + remainingBossRitualBonus(bossCard, state, "life") + awakeningOf(state) * (bossCard.scaling?.lifePerAwakening ?? 2);
+	const totalHitBonus = bossCard.hitBonusBase + remainingBossRitualBonus(bossCard, state, "hitBonus") + awakeningOf(state) * (bossCard.scaling?.hitBonusPerAwakening ?? 1);
 
 	const bossEnemy: EnemyState = {
 		id: "boss",
 		cardId: bossCard.id,
 		maxLife: totalLife,
 		currentLife: totalLife,
-		damage: bossCard.damage,
+		damage: bossCard.damage + remainingBossRitualBonus(bossCard, state, "damage"),
 		hitBonus: totalHitBonus,
 		dice: bossCard.dice ?? 1,
 		tokens: {},
@@ -150,9 +169,30 @@ export function handleRevealBoss(engine: GameEngine, state: GameState): GameStat
 		status: "active",
 	};
 
+	const spawned = withWorld(
+		beginCombat(engine, withGame(state, (prevGame) => ({
+			...prevGame,
+			activeEnemies: [recordOfEnemy(bossEnemy)],
+			status: "BOSS_COMBAT",
+			combat: createEmptyCombatState(),
+		}))),
+		spawnEnemy(worldOf(state), bossEnemy),
+	);
+	// A abertura do combate contra o chefe também deve disparar skills
+	// evt_combat_start (como no combate normal), inclusive as de sala e heróis.
+	const started = resolveSkillWindow(engine, spawned, {
+		event: "evt_combat_start",
+		ctx: {
+			triggeredBy: "evt_combat_start",
+			targetEnemyIds: [bossEnemy.id],
+			targetHeroIds: heroesOf(spawned)
+				.filter((hero) => hero.status === "active")
+				.map((hero) => hero.id),
+		},
+	});
 	return log(
-		withWorld(beginCombat(engine, withGame(state, (prevGame) => ({ ...prevGame, activeEnemies: [recordOfEnemy(bossEnemy)], status: "BOSS_COMBAT", combat: createEmptyCombatState() }))), spawnEnemy(worldOf(state), bossEnemy)),
-		`${cardName(engine, bossCard.id)} revelado! Vida: ${totalLife}, Bônus de Acerto: ${totalHitBonus}.`,
+		started,
+		`${cardName(engine, bossCard.id)} revelado! Vida: ${totalLife}, Bônus de Acerto: ${totalHitBonus}, Dano: ${bossEnemy.damage}.`,
 	);
 }
 
@@ -162,7 +202,7 @@ export function handleRevealBoss(engine: GameEngine, state: GameState): GameStat
 // mas RESOLVE_ATTACK chama handleBossResolveAttack que aplica habilidades especiais.
 
 export function handleBossResolveAttack(engine: GameEngine, state: GameState): GameState {
-	if (!gameOf(state).combat?.lastRoll) return state;
+	if (!gameOf(state).combat?.lastRoll || gameOf(state).combat?.pendingDiceSelection) return state;
 	const roll = gameOf(state).combat!.lastRoll;
 
 	const hero = heroesOf(state).find((h) => h.id === roll!.heroId);
@@ -171,8 +211,22 @@ export function handleBossResolveAttack(engine: GameEngine, state: GameState): G
 
 	const hitBonus = inlineBossHitBonus(engine, boss);
 	const enemyTotal = roll!.enemyTotal + hitBonus;
-	let next = state;
-	if (hitBonus !== 0) next = log(next, `Habilidade do chefe: ${hitBonus > 0 ? "+" : ""}${hitBonus} no acerto.`);
+  const firstAttackBonus = inlineBossFirstAttackHitBonus(engine, state, boss);
+	let next = markBossFirstAttackUsed(state, boss.id);
+  if (firstAttackBonus > 0) {
+    for (const { def } of skillsOf(engine, boss.cardId).filter(entry =>
+      entry.def.trigger?.event === "evt_roll" && isInlineBossSkill(entry.def))) {
+      next = recordInlineBossAbility(engine, state, next, boss, def.id, "evt_roll");
+    }
+  }
+  if (hitBonus !== 0) {
+    for (const { def } of skillsOf(engine, boss.cardId).filter(entry =>
+      entry.def.trigger?.event === "evt_damage_taken" && isInlineBossSkill(entry.def) &&
+      entry.def.effect?.some(effect => effect.kind === "p_modifier" && effect.stat === "s_hit_bonus"))) {
+      next = recordInlineBossAbility(engine, state, next, boss, def.id, "evt_damage_taken");
+    }
+    next = log(next, `Habilidade do chefe: ${hitBonus > 0 ? "+" : ""}${hitBonus} no acerto.`);
+  }
 
 	const heroDamage = effectiveHeroDamage(engine,
 		hero,
@@ -192,7 +246,10 @@ export function handleBossResolveAttack(engine: GameEngine, state: GameState): G
 		const reduction = inlineBossDamageReduction(engine, next, boss);
 		if (reduction.amount > 0) {
 			dmg = Math.max(0, dmg - reduction.amount);
-			next = markInlineBossSkillsUsed(next, reduction.usedIds);
+      next = markInlineBossSkillsUsed(next, reduction.usedIds);
+      for (const id of reduction.usedIds) {
+        next = recordInlineBossAbility(engine, state, next, boss, id, "evt_damage_taken");
+      }
 			next = log(next, `Habilidade do chefe: dano reduzido em ${reduction.amount}.`);
 		}
 		const newLife = Math.max(0, boss.currentLife - dmg);
@@ -258,14 +315,14 @@ function checkBossEnd(engine: GameEngine, state: GameState): GameState {
 						.sort((a, b) => b.xp - a.xp)[0]?.cardId
 				: undefined;
 		return log(
-			withGame(state, (prevGame) => ({ ...prevGame, status: "VICTORY", bossDefeated: true, winner })),
+			withGame(clearDamageOverTime(state), (prevGame) => ({ ...prevGame, status: "VICTORY", bossDefeated: true, winner })),
 			"Boss derrotado! Vitória!",
 		);
 	}
 
 	if (heroDefeated) {
 		return log(
-			withGame(state, (prevGame) => ({ ...prevGame, status: "DEFEAT" })),
+			withGame(clearDamageOverTime(state), (prevGame) => ({ ...prevGame, status: "DEFEAT" })),
 			"Derrota: herói eliminado pelo boss.",
 		);
 	}
@@ -273,11 +330,24 @@ function checkBossEnd(engine: GameEngine, state: GameState): GameState {
 	// Efeitos de rodada são emitidos conforme as skills declaradas na ficha.
 	let afterRoundEnd = resolveSkillWindow(engine, state, {
 		event: "evt_round_end",
-		ctx: { triggeredBy: "evt_round_end", round: gameOf(state).combat?.round },
+		ctx: {
+			triggeredBy: "evt_round_end",
+			round: gameOf(state).combat?.round,
+			// O alvo das skills da chefe deve existir nesta janela; sem isso
+			// canExecuteAbilityGrant rejeita Fumaça do Caldeirão como "sem alvo".
+			targetHeroIds: heroesOf(state).filter((hero) => hero.status === "active").map((hero) => hero.id),
+			targetEnemyIds: enemiesOf(state).filter((enemy) => enemy.status === "active").map((enemy) => enemy.id),
+		},
 	});
 	if (pendingTriggerInterruptOf(afterRoundEnd) || pendingSkillChoiceOf(afterRoundEnd) ||
 		pendingSkillTargetOf(afterRoundEnd)) return afterRoundEnd;
 	afterRoundEnd = drainStack(engine, afterRoundEnd);
+	afterRoundEnd = resolvePoisonRound(engine, afterRoundEnd);
+	afterRoundEnd = resolveDamageOverTimeRound(engine, afterRoundEnd);
+	if (heroesOf(afterRoundEnd).every((hero) => hero.status !== "active") ||
+		enemiesOf(afterRoundEnd).every((enemy) => enemy.status !== "active")) {
+		return checkBossEnd(engine, afterRoundEnd);
+	}
 
 	// Próxima rodada de boss
 	const nextCombat = gameOf(afterRoundEnd).combat
@@ -358,6 +428,9 @@ export function buildBossRollFromResults(
 	];
 	const bossBonuses: BonusEntry[] = [
 		{ source: "hitBonus", value: boss.hitBonus },
+		...(inlineBossFirstAttackHitBonus(engine, state, boss) > 0
+			? [{ source: "Investida Real", value: inlineBossFirstAttackHitBonus(engine, state, boss) }]
+			: []),
 		...(dungeonAwakeningEffect(awakeningOf(state)).hitBonus > 0 ? [{ source: "Despertar da Masmorra", value: dungeonAwakeningEffect(awakeningOf(state)).hitBonus }] : []),
 		...collectWorldModifierEntries(state, boss.id, "hit_bonus"),
 	];
@@ -394,13 +467,23 @@ function handleBossRoll(engine: GameEngine, state: GameState): GameState {
 	const bossResult = buildBossRoll(engine, state);
 	if (!bossResult) return state;
 	const { roll, nextState } = bossResult;
-	return withGame(nextState, (prevGame) => ({
+	const rolled = withGame(nextState, (prevGame) => ({
 		...prevGame,
-		status: "RESOLVE_ATTACK",
+		status: "RESOLVE_ATTACK" as const,
 		combat: gameOf(nextState).combat
 			? { ...gameOf(nextState).combat!, lastRoll: roll }
 			: null,
 	}));
+	return resolveSkillWindow(engine, rolled, {
+		event: "evt_roll",
+		ctx: {
+			triggeredBy: "evt_roll", sourceHeroId: roll.heroId,
+			sourceEnemyId: roll.enemyId,
+			targetHeroIds: [roll.heroId], targetEnemyIds: [roll.enemyId],
+			value: roll.heroTotal - roll.enemyTotal,
+			round: gameOf(rolled).combat?.round ?? 0,
+		},
+	});
 }
 
 export const bossHandler: GameHandler = {
@@ -423,17 +506,22 @@ export const bossHandler: GameHandler = {
 		switch (gameOf(state).status) {
 			case "BOSS_REVEAL":
 				return [{ type: "REVEAL_BOSS" }];
-			case "BOSS_COMBAT":
-				return [
-					...partyHeroIds(state).flatMap((heroId): Action[] => [
-						...activeEnemies(state).map((enemy) => ({
-							type: "CHOOSE_TARGET" as const,
-							payload: { heroId, enemyId: enemy.id },
-						})),
-						{ type: "CHOOSE_HERO_FOR_ROUND", payload: { heroId } },
-					]),
-					{ type: "START_BOSS_COMBAT" },
-				];
+			case "BOSS_COMBAT": {
+				const pendingHeroes = heroesOf(state)
+					.filter((hero) => hero.status === "active" &&
+						!ActivationTracker.isHeroDisabledThisRound(state, hero.id));
+				// Se todos passaram/agiram/foram incapacitados, nenhuma escolha de
+				// herói muda o estado. O chefe precisa fechar a rodada normalmente.
+				if (pendingHeroes.length === 0 || activeEnemies(state).length === 0)
+					return [{ type: "START_BOSS_COMBAT" }];
+				return pendingHeroes.flatMap((hero): Action[] => [
+					...activeEnemies(state).map((enemy) => ({
+						type: "CHOOSE_TARGET" as const,
+						payload: { heroId: hero.id, enemyId: enemy.id },
+					})),
+					{ type: "CHOOSE_HERO_FOR_ROUND", payload: { heroId: hero.id } },
+				]);
+			}
 			default:
 				return [];
 		}
@@ -442,11 +530,17 @@ export const bossHandler: GameHandler = {
 		switch (action.type) {
 			case "REVEAL_BOSS":
 				return handleRevealBoss(engine, state);
-			case "START_BOSS_COMBAT":
-				return withGame(state, (prevGame) => ({
-					...prevGame,
-					status: "BOSS_COMBAT",
-				}));
+			case "START_BOSS_COMBAT": {
+				const pendingHeroes = heroesOf(state).some((hero) =>
+					hero.status === "active" && !ActivationTracker.isHeroDisabledThisRound(state, hero.id));
+				if (gameOf(state).status === "BOSS_COMBAT" &&
+					(!pendingHeroes || activeEnemies(state).length === 0) &&
+					!gameOf(state).combat?.pendingPhysicalRoll &&
+					!gameOf(state).combat?.pendingDiceSelection &&
+					!gameOf(state).combat?.lastRoll)
+					return checkBossEnd(engine, state);
+				return state;
+			}
 			case "ROLL_DICE":
 				return handleBossRoll(engine, state);
 			case "RESOLVE_ATTACK":

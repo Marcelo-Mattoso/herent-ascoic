@@ -26,8 +26,10 @@ function rollDiceWithApprovals(state: GameState): GameState {
 	while (interrupt && guard < 10) {
 		const interruptedStatus = gameOf(next).status;
 		const interruptId = interrupt.id;
+		// Boss outcome tests exercise the attack, not optional post-roll
+		// rune decisions (which have their own dedicated dice-reaction tests).
 		next = reducer(testEngine, next, {
-			type: "APPLY_TRIGGER_INTERRUPT",
+			type: interrupt.event === "evt_roll" ? "SKIP_TRIGGER_INTERRUPT" : "APPLY_TRIGGER_INTERRUPT",
 			payload: { interruptId },
 		});
 		if (interruptedStatus === "ROLL_DICE" && gameOf(next).status === "ROLL_DICE") {
@@ -152,6 +154,14 @@ describe("START_GAME", () => {
 			expect(gameOf(state).status, hero.id).toBe("COMBAT_START");
 			expect(gameOf(state).currentRoom, hero.id).not.toBeNull();
 			expect(enemiesOf(state).length, hero.id).toBeGreaterThan(0);
+			// O Andarilho das Planícies abre uma decisão legítima de Iluminar o Caminho.
+			// No teste de smoke, confirmar a ordem atual sem desabilitar a habilidade.
+			const choice = pendingSkillChoiceOf(state);
+			if (choice?.skillId === "skill_illuminate_path") {
+				state = reducer(testEngine, state, { type: "SKILL_CHOICE", payload: {
+					skillId: choice.skillId, choice: "ok",
+				} });
+			}
 			expect(pendingSkillChoiceOf(state), hero.id).toBeFalsy();
 		}
 	});
@@ -201,7 +211,7 @@ describe("START_GAME", () => {
 		expect(gameOf(s).eventLog.at(-1)).toBe("[ERRO] Selecione no máximo 4 heróis.");
 	});
 
-	it("inicia Guerreiro do Bastião Partido com bônus de acerto base 5 no normal", () => {
+	it("inicia Guerreiro do Bastião Partido com bônus de acerto base 7 no normal", () => {
 		const warrior = "hero_broken_bastion_warrior";
 		const base = createInitialGameState({ heroCardIds: [warrior] });
 		const s = reducer(testEngine, base, {
@@ -209,7 +219,7 @@ describe("START_GAME", () => {
 			payload: { heroCardIds: [warrior], difficulty: "normal" },
 		});
 		expect(heroesOf(s)[0]?.cardId).toBe(warrior);
-		expect(heroesOf(s)[0]?.hitBonus).toBe(5);
+		expect(heroesOf(s)[0]?.hitBonus).toBe(7);
 	});
 
 	it("define o boss corretamente", () => {
@@ -396,12 +406,16 @@ describe("USE_ITEM", () => {
 				targetIds: [hero.id],
 			},
 		});
-		const attack = reducer(testEngine, afterSkill, {
+		expect(gameOf(afterSkill).combat?.heroesActed).not.toContain(hero.id);
+		const activated = reducer(testEngine, afterSkill, { type: "USE_SKILL", payload: {
+			skillId: "skill_last_light_healing", sourceId: hero.id, targetIds: [hero.id],
+		} });
+		const attack = reducer(testEngine, activated, {
 			type: "CHOOSE_TARGET",
 			payload: { heroId: hero.id, enemyId: enemiesOf(s)[0]!.id },
 		});
 
-		expect(gameOf(afterSkill).combat?.heroesActed).toContain(hero.id);
+		expect(gameOf(activated).combat?.heroesActed).toContain(hero.id);
 		expect(gameOf(attack).status).not.toBe("ROLL_DICE");
 	});
 
@@ -420,7 +434,15 @@ describe("USE_ITEM", () => {
 			payload: { heroId: cleric.id },
 		});
 
-		const pending = reducer(testEngine, s, {
+		const prepared = reducer(testEngine, s, {
+			type: "USE_SKILL",
+			payload: {
+				skillId: "skill_last_light_healing",
+				sourceId: cleric.id,
+			},
+		});
+		expect(gameOf(prepared).combat?.heroesActed).not.toContain(cleric.id);
+		const pending = reducer(testEngine, prepared, {
 			type: "USE_SKILL",
 			payload: {
 				skillId: "skill_last_light_healing",
@@ -451,19 +473,17 @@ describe("USE_ITEM", () => {
 		const ally = heroesOf(s).find((h) => h.cardId === HERO);
 		if (!cleric || !ally) throw new Error("invalid heroes");
 
-		const result = reducer(testEngine, 
-			settled(withGame(s, (prevGame) => ({ ...prevGame, status: "XP_SPEND_PHASE", combat: null, heroes: heroesOf(s).map((h) =>
-					h.id === ally.id ? { ...h, currentLife: 5 } : h,
-				) }))),
-			{
-				type: "USE_SKILL",
-				payload: {
-					skillId: "skill_last_light_healing",
-					sourceId: cleric.id,
-					targetIds: [ally.id],
-				},
-			},
-		);
+		const outsideCombat = settled(withGame(s, (prevGame) => ({
+			...prevGame, status: "XP_SPEND_PHASE", combat: null,
+			heroes: heroesOf(s).map((h) =>
+				h.id === ally.id ? { ...h, currentLife: 5 } : h),
+		})));
+		const prepared = reducer(testEngine, outsideCombat, { type: "USE_SKILL", payload: {
+			skillId: "skill_last_light_healing", sourceId: cleric.id,
+		} });
+		const result = reducer(testEngine, prepared, { type: "USE_SKILL", payload: {
+			skillId: "skill_last_light_healing", sourceId: cleric.id, targetIds: [ally.id],
+		} });
 
 		expect(heroesOf(result).find((h) => h.id === ally.id)?.currentLife).toBe(8);
 		expect(gameOf(result).combat).toBeNull();

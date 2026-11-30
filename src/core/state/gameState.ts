@@ -1,4 +1,5 @@
 import type { ColorIndex } from "./color";
+import type { PoisonTelemetry } from "../rules/poisonTelemetry";
 // Estado raiz da partida. Contém tudo que o reducer precisa para processar qualquer action.
 // Criado por createInitialGameState e nunca mutado diretamente — sempre substituído pelo reducer.
 
@@ -9,6 +10,7 @@ import { createEmptyWorld } from "../ecs/world";
 import type { RngState } from "../ports/random";
 import { createRng } from "../ports/random";
 import type { PreparedAbility } from "../abilities/prepared";
+import type { AbilityExecutionEvidence } from "../abilities/trace";
 import type { GameState as EngineGameState } from "../../engine/state";
 import type { ActivationLocks } from "./activation";
 import type { CombatState } from "./combatState";
@@ -91,6 +93,8 @@ export interface AscensaoGame {
 
 	// Fila de recompensas aguardando resolução (itens e artefatos pendentes)
 	readonly pendingRewards: readonly PendingReward[];
+	/** Aliados dispensados nesta partida, inclusive após reinício da masmorra. */
+	readonly retiredAllyIds?: readonly string[];
 
 	// Flags de uso por escopo "once_per_game" (key = skillId ou "skillId::heroId")
 	readonly oncePer: {
@@ -127,7 +131,13 @@ export interface AscensaoGame {
 	readonly eventLog: readonly string[];
 	/** Histórico técnico exclusivo da fase alpha, separado do log do jogador. */
 	readonly alphaLog?: readonly string[];
+	/** Últimas execuções de habilidades, com proveniência por grant (diagnóstico somente). */
+	readonly abilityTrace?: readonly AbilityExecutionEvidence[];
+	/** Instrumentação diagnóstica opt-in; nunca influencia as regras de jogo. */
+	readonly abilityTraceEnabled?: boolean;
 	/** Observações visuais do dano realmente subtraído da vida; sem efeito nas regras. */
+	/** Dano periódico efetivo de veneno e pontos protegidos pelo Coração, cumulativos na partida. */
+	readonly poisonTelemetry?: PoisonTelemetry;
 	readonly damageFeedback?: readonly {
 		readonly id: number;
 		readonly targetId: string;
@@ -210,6 +220,7 @@ export function createInitialGameState(config: GameConfig): GameState {
 		combat: createEmptyCombatState(),
 
 		pendingRewards: [],
+		retiredAllyIds: [],
 
 		oncePer: { game: {} },
 

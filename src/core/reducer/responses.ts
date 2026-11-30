@@ -2,6 +2,7 @@ import type { Action } from "../actions/types";
 import { PARTY_PLAYER } from "../choices";
 import { answerPendingBy } from "../../engine/choice";
 import { drainStack } from "../effects/resolver";
+import { retireAllies } from "../rules/allyLifecycle";
 import { evaluate } from "../skills/dsl/evaluate";
 import { buildScriptCtx } from "../scripts/context";
 import {
@@ -10,12 +11,14 @@ import {
 	skipSkillWindowDecision,
 	type PendingSkillWindow,
 } from "../skills/resolveSkillWindow";
-import { fireTriggerDecision, triggerDecisionFlag } from "../triggers/engine";
+import { fireTriggerDecision, triggerDecisionFlag, markSkillGuardUsed } from "../triggers/engine";
 import { applyDamage, continueDamage } from "../systems/damageSystem";
 import type { GameState } from "../state/gameState";
 import type { GameEngine, GameHandler } from "../gameEngine";
-import { skillById, skillName } from "../gameEngine";
+import { abilityGrants, skillById, skillName } from "../gameEngine";
+import { markGrantUsed } from "../abilities/executor";
 import { gameOf, withGame } from "../../engine/state";
+import { ActivationTracker } from "../state/activation";
 import {
 	decksOf,
 	pendingChoicesOf,
@@ -40,7 +43,7 @@ import {
 	resumeAttackAfterDamage,
 } from "./combat";
 import { continueRewardsAfterRoomWin, finishGrantRewards } from "./reward";
-import { discardFromDungeonDeck, resumeDungeonAdvance } from "./exploration";
+import { discardFromDungeonDeck, resumeDungeonAdvance, selectRevealedDungeonPath } from "./exploration";
 import { log } from "./utils";
 
 type SkillChoicePayload = Extract<Action, { type: "SKILL_CHOICE" }>["payload"];
@@ -76,7 +79,8 @@ export function resumeAfterSkillWindow(
 		!window ||
 		pendingTriggerInterruptOf(state) ||
 		pendingSkillChoiceOf(state) ||
-		pendingSkillTargetOf(state)
+		pendingSkillTargetOf(state) ||
+		gameOf(state).combat?.pendingDiceSelection
 	) {
 		return state;
 	}
@@ -96,7 +100,8 @@ export function resumeAfterSkillWindow(
 	if (
 		pendingTriggerInterruptOf(afterStack) ||
 		pendingSkillChoiceOf(afterStack) ||
-		pendingSkillTargetOf(afterStack)
+		pendingSkillTargetOf(afterStack) ||
+		gameOf(afterStack).combat?.pendingDiceSelection
 	) {
 		return attachParent(afterStack);
 	}
@@ -108,6 +113,8 @@ export function resumeAfterSkillWindow(
 				return handlePreparePhysicalRoll(engine, afterStack, true);
 			case "resolve_attack":
 				return handleResolveAttack(engine, afterStack);
+			case "after_roll":
+				return afterStack;
 			case "continue_rewards_after_room_win":
 				return continueRewardsAfterRoomWin(engine, afterStack);
 			case "finish_rewards":
@@ -160,7 +167,8 @@ export function resumeAfterSkillWindow(
 	if (
 		pendingTriggerInterruptOf(result) ||
 		pendingSkillChoiceOf(result) ||
-		pendingSkillTargetOf(result)
+		pendingSkillTargetOf(result) ||
+		gameOf(result).combat?.pendingDiceSelection
 	)
 		return attachParent(result);
 	return window.parent
@@ -206,26 +214,68 @@ function resolveSkillChoice(
 	): GameState => {
 		if (pending.kind !== "draw_and_choose" || !pending.discardDeck) return next;
 		const deck = decksOf(next)[pending.discardDeck];
-		return withDecks(next, {
+		const moved = withDecks(next, {
 			...decksOf(next),
 			[pending.discardDeck]: {
 				...deck,
 				discarded: [...deck.discarded, ...cardIds],
 			},
 		});
+		// Itens descartados continuam no descarte normal. Aliados não usados
+		// em Saque Mágico saem definitivamente da partida.
+		return pending.discardDeck === "itemDeck"
+			? retireAllies(engine, moved, cardIds)
+			: moved;
 	};
-	const shouldAdvanceHeroUse =
-		!!pending.sourceHeroId &&
-		(gameOf(state).status === "HERO_ACTION" ||
-			gameOf(state).status === "BOSS_COMBAT") &&
-		gameOf(state).combat?.phase === "selecting_target" &&
-		gameOf(state).combat!.heroesActed.includes(pending.sourceHeroId);
-	const finishChoice = (next: GameState) => {
-		const afterHeroUse = shouldAdvanceHeroUse
-			? advanceAfterHeroDisabledForRound(next)
-			: next;
-		return resumeAfterSkillWindow(engine, afterHeroUse, skillWindow);
+	const finishChoice = (next: GameState, appliedChoice?: string) => {
+		const definition = skillById(engine, pending.skillId);
+		// Usos únicos ficam pendentes até uma escolha real: dispensar o modal
+		// não gasta o poder. Para poderes de dado, SELECT_DIE faz o commit.
+		let applied = next;
+		if (appliedChoice && pending.sourceHeroId && pending.sourceCardId &&
+			pending.skillId !== "witch_power_green_eclipse") {
+			const owner = gameOf(applied).heroes.find((hero) =>
+				hero.id === pending.sourceHeroId && hero.cardId === pending.sourceCardId);
+			if (owner) {
+				const grant = abilityGrants(engine, pending.sourceCardId).find((entry) =>
+					entry.abilityId === pending.skillId);
+				applied = grant
+					? markGrantUsed(engine, applied, {
+						kind: "hero", cardId: owner.cardId, sourceHeroId: owner.id,
+					}, grant)
+					: definition ? markSkillGuardUsed(applied, definition, owner.id) : applied;
+			}
+		}
+		const charged = appliedChoice && pending.skillId !== "witch_power_green_eclipse"
+			? ActivationTracker.chargeAbilityAction(
+				applied, pending.sourceHeroId, pending.skillId, definition?.action_cost, {
+					choiceId: appliedChoice,
+					attackerHeroId: gameOf(applied).combat?.lastRoll?.heroId,
+				},
+			)
+			: applied;
+		const newlyUsed = !!pending.sourceHeroId &&
+			!gameOf(state).combat?.heroesActed.includes(pending.sourceHeroId) &&
+			!!gameOf(charged).combat?.heroesActed.includes(pending.sourceHeroId);
+		const needsAdvance = newlyUsed &&
+			(gameOf(charged).status === "HERO_ACTION" || gameOf(charged).status === "BOSS_COMBAT") &&
+			gameOf(charged).combat?.phase === "selecting_target";
+		return resumeAfterSkillWindow(engine,
+			needsAdvance ? advanceAfterHeroDisabledForRound(charged) : charged,
+			skillWindow);
 	};
+	// Iluminar o Caminho: a escolha define a sala antes da compra/descarte normal.
+	if (pending.kind === "dungeon_path") {
+		const exits = pending.context?.value;
+		if (typeof exits !== "number" || !Number.isInteger(exits) || exits < 2)
+			return state;
+		// Liberar a escolha antes de entrar na sala: a nova sala dispara
+		// evt_room_reveal e evt_room_enter, que não podem ser bloqueados
+		// pela escolha de caminho ainda pendente.
+		const cleared = clearPendingChoice(state);
+		const advanced = selectRevealedDungeonPath(engine, cleared, payload.choice, exits);
+		return advanced === cleared ? state : finishChoice(advanced, payload.choice);
+	}
 	// Apenas escolhas explicitamente opcionais podem ser dispensadas.
 	if (payload.choice === "__skip__") {
 		if (!pending.allowSkip) return state;
@@ -284,7 +334,7 @@ function resolveSkillChoice(
 			},
 			chosenOption.params ?? {},
 		);
-		return finishChoice(drainStack(engine, evaluate(chosenOption.effect, ctx)));
+		return finishChoice(drainStack(engine, evaluate(chosenOption.effect, ctx)), payload.choice);
 	}
 
 	// ── Legacy handler continuation (type) ou script continuation (id) ──
@@ -471,6 +521,8 @@ export const responseHandler: GameHandler = {
 		) {
 			return true;
 		}
+		if (gameOf(state).combat?.pendingDiceSelection)
+			return action.type !== "SELECT_DIE" && action.type !== "CANCEL_DICE_SELECTION";
 		return (
 			!!pendingSkillTargetOf(state) &&
 			action.type !== "SELECT_SKILL_TARGET" &&

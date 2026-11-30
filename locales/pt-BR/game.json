@@ -1,7 +1,7 @@
 {
   "opening": {
     "audio": {
-      "title": "Antes das Cinzas",
+      "title": "Trilha da abertura",
       "play": "Reproduzir",
       "pause": "Pausar",
       "volume": "Volume",
@@ -30,6 +30,33 @@
       "scene10": "De terras distantes, oito caminhos se aproximam. Nenhum deles foi escolhido pelos deuses. Cada um carrega suas próprias perdas, promessas e razões para lutar.",
       "scene11": "Nas profundezas aguardam monstros, caminhos esquecidos e artefatos perdidos. Além deles, um dragão cujo poder ameaça consumir tudo que vive acima.",
       "scene12": "O que aconteceu, eu registrei. O que acontecerá agora... pertence àqueles que escolherem entrar."
+    },
+    "bruxa": {
+      "title": "A Torre da Grande Bruxa do Caldeirão",
+      "scene01": "Eu registrei a floresta antes do silêncio. Sob a lua, suas raízes guardavam a água, a memória e a vida de tudo o que caminhava entre elas.",
+      "scene02": "Então a água escureceu. Espinhos cresceram onde havia flores, e uma névoa verde ensinou aos animais o gosto do medo.",
+      "scene03": "No coração da mata, uma torre retorcida se ergueu acima das copas. Suas janelas brilhavam, mas nenhuma luz ali prometia abrigo.",
+      "scene04": "No alto da torre, um caldeirão não cessava de ferver. Cada bolha espalhava um feitiço; cada gota derramada reclamava mais um pedaço da floresta.",
+      "scene05": "Sob a pedra, a Aranha Mãe guardava seus ovos. Sua prole transformou antigos caminhos em armadilhas de seda e veneno.",
+      "scene06": "A corrupção avançou pelo pântano e alcançou os últimos refúgios. Se a torre continuasse a espalhar sua névoa, a mata inteira se perderia.",
+      "scene07": "O Guardião do Carvalho ouviu a dor das árvores. Ninguém lhe ordenou lutar: ele escolheu permanecer onde as raízes ainda resistiam.",
+      "scene08": "Sob a Lua Verde, uma Feiticeira reuniu sua magia para desafiar a escuridão. Até mesmo uma noite amaldiçoada podia encontrar resistência.",
+      "scene09": "O Rastejador do Pântano conhecia as trilhas que a água escondia. Entre lama e névoa, encontrou o caminho que levava à torre.",
+      "scene10": "A Irmã das Cinzas Brancas levou consigo aquilo que a maldição não sabia criar: cuidado. Onde o veneno deixava feridas, ela procurava vida.",
+      "scene11": "Quatro caminhos se encontraram diante da mesma torre. Sem profecia nem promessa de vitória, seguiram juntos porque alguém precisava agir.",
+      "scene12": "E, diante do caldeirão, a Grande Bruxa os aguardava. O que aconteceu, eu registrei. O que acontecerá a seguir... pertence às escolhas de vocês."
+    },
+    "castelo": {
+      "title": "O Castelo do Horizonte Infindo",
+      "scene01": "Eu registrei um tempo em que as planícies de Alexya conheciam o amanhecer. Os homens ergueram fortalezas, abriram estradas e chamaram aquelas terras de lar.",
+      "scene02": "Mas a Grande Ruptura trouxe reis sem piedade, exércitos sem honra e conquistadores que não reconheciam fronteiras. Entre eles, ergueu-se Therion.",
+      "scene03": "Sob seus cascos nasceram novas leis. Os hobgoblins governavam pela espada, e os homens-urso cobravam obediência com correntes. Para os vencidos, até sobreviver se tornou uma condenação.",
+      "scene04": "No Cofre de Helva Alta, até a esperança tinha preço. Os goblins emprestavam ouro a quem nada possuía. Quando chegava a cobrança, sempre encontravam algo mais que pudesse ser tomado.",
+      "scene05": "Nas torres dos homens-macaco, pedra e magia serviram à ambição. Máquinas de ressonância começaram a respirar fumaça negra. Primeiro ocultaram as estrelas; depois, devoraram o próprio dia.",
+      "scene06": "Assim nasceu o Manto do Horizonte Morto. O sol continuou a nascer além daquelas nuvens, mas ninguém sob elas voltou a vê-lo. Com as gerações, até a lembrança da manhã começou a desaparecer.",
+      "scene07": "Nas profundezas do castelo, uma Pedra-Matriz inteira alimentava aquela noite. Algo muito mais antigo pulsava em seu interior. Uma vontade paciente observava através dela.",
+      "scene08": "Chamaram-no de Therion, o Rei do Horizonte Infindo. Nenhuma estrada escapava aos seus tributos, nenhum exército atravessava suas muralhas e nenhuma luz ousava desafiar seu reino.",
+      "scene09": "Mas nem todo horizonte foi feito para permanecer inalcançável. Enquanto houver quem se levante contra a noite, nenhuma conquista será eterna. Talvez, pela primeira vez em gerações, o amanhecer ainda possa voltar."
     }
   },
   "components": {
@@ -39,7 +66,13 @@
       "empty": "Nenhum artefato encontrado. Os artefatos coletados aparecerão aqui com suas habilidades.",
       "bearer": "Portador: {{name}}",
       "shared": "Compartilhado pelo grupo",
-      "hint": "Os efeitos respeitam suas condições e momentos de ativação; não ocupam os espaços normais de equipamento."
+      "hint": "Os efeitos respeitam suas condições e momentos de ativação; não ocupam os espaços normais de equipamento.",
+      "ariaLabel": "Artefatos do grupo",
+      "inspect": "Ver {{name}}",
+      "activateTitle": "Ativar habilidade do artefato",
+      "use": "Usar",
+      "passiveReactive": "Passivo / reativo",
+      "useTitle": "Usar artefato"
     },
     "actionButton": {},
     "alphaLogPanel": {
@@ -122,7 +155,8 @@
       "text006": "2. Escolha o novo valor",
       "text007": "Selecione um dado para ver os valores permitidos.",
       "text008": "Depois da habilidade, você poderá resolver o ataque.",
-      "dynamic001": "O ataque aguarda sua escolha."
+      "dynamic001": "O ataque aguarda sua escolha.",
+      "noEligible": "Não há dados elegíveis — continuar sem gastar a habilidade"
     },
     "enemyCard": {
       "text001": "Subchefe",
@@ -166,7 +200,28 @@
       "dynamic002": "indisponível",
       "dynamic003": "disponível",
       "dynamic004": "indisponível",
-      "escapeHint": "Pressione Esc para fechar"
+      "escapeHint": "Pressione Esc para fechar",
+      "skillPrepared": "preparada",
+      "skillActive": "ativa",
+      "skillUsed": "usada",
+      "powerPrepared": "preparado",
+      "powerActive": "ativo",
+      "powerUsed": "usado",
+      "backpackEmpty": "vazia",
+      "backpackItem": "item",
+      "backpackItems": "itens",
+      "cancelPreparation": "Cancelar preparação",
+      "useItem": "Usar item",
+      "activateSkill": "Ativar habilidade",
+      "prepareSkill": "Preparar habilidade",
+      "skill": "Habilidade",
+      "preparePower": "Preparar poder",
+      "power": "Poder",
+      "attack": "Atacar (arraste ou clique)",
+      "passTurn": "Passar rodada",
+      "fleeDeclared": "Fuga declarada",
+      "flee": "Fugir",
+      "cancel": "Cancelar"
     },
     "hpBar": {},
     "influencePanel": {
@@ -250,8 +305,15 @@
         "clothing2": "Vestimenta 2",
         "hand1": "Mão 1",
         "hand2": "Mão 2",
-        "amulet": "Amuleto"
-      }
+        "amulet": "Amuleto / Aliado"
+      },
+      "allyLabel": "Aliado",
+      "allyPermanent": "Aliado permanente",
+      "recruitAlly": "Recrutar aliado",
+      "replaceAlly": "Substituir amuleto/aliado",
+      "artifactType": "Artefato",
+      "itemType": "Item",
+      "cannotRecruitAlly": "Este herói não pode recrutar esse aliado."
     },
     "itemChip": {
       "slotLabels": {
@@ -259,7 +321,8 @@
         "clothing2": "vestimenta",
         "hand1": "mão",
         "hand2": "mão",
-        "amulet": "amuleto"
+        "amulet": "amuleto",
+        "ally": "aliado"
       }
     },
     "itemTile": {},
@@ -272,7 +335,13 @@
         "text002": "Poder",
         "text003": "Roxo:",
         "text004": "Usar",
-        "text005": "Carta não encontrada no catálogo."
+        "text005": "Carta não encontrada no catálogo.",
+        "slot": "Espaço",
+        "sharedSlot": "Amuleto / Aliado — exclusivo",
+        "damage": "Dano",
+        "exits": "Saídas",
+        "type": "Tipo",
+        "condition": "Condição"
       },
       "dungeonExhaustedModal": {
         "title001": "Deck de dungeon vazio",
@@ -307,7 +376,9 @@
       "skillChoiceModal": {
         "text001": "Habilidade ativada",
         "text002": "Carta de origem",
-        "text003": "Examinar"
+        "text003": "Examinar",
+        "dungeonPathPrompt": "Iluminar o Caminho: escolha entre as salas reveladas.",
+        "choose": "Escolher"
       },
       "skillTargetModal": {
         "title001": "Escolha o alvo",
@@ -351,7 +422,8 @@
           "round_end": "Fim da rodada",
           "round_start": "Início da rodada",
           "targeted": "Alvo escolhido"
-        }
+        },
+        "diceQuestion": "Os dados já foram lançados. Deseja ativar esta habilidade antes de resolver o ataque?"
       },
       "useItemModal": {
         "text001": "Nenhum item ativo disponível nesta janela.",
@@ -383,7 +455,21 @@
     "stackPreview": {
       "text001": "cartas"
     },
-    "statusBadge": {}
+    "statusBadge": {},
+    "useArtifactModal": {
+      "title": "Usar {{name}}",
+      "unavailable": "Ativação indisponível.",
+      "chooseTarget": "Escolha o alvo da habilidade:",
+      "confirm": "Confirmar uso",
+      "cancel": "Cancelar"
+    },
+    "artifactRitual": {
+      "prefix": "Contra {{boss}}:",
+      "life": "Neutraliza +{{value}} de Vida concedidos pelo ritual.",
+      "hitBonus": "Neutraliza +{{value}} de Acerto concedidos pelo ritual.",
+      "damage": "Neutraliza +{{value}} de Dano concedidos pelo ritual.",
+      "skill": "Anula a habilidade {{skill}}."
+    }
   },
   "screens": {
     "devPreview": {
@@ -552,7 +638,9 @@
           "hint": "Herói Branco · Masmorra Amarela · Recuperação 7 XP"
         }
       },
-      "expansionLabel": "Expansão"
+      "expansionLabel": "Expansão",
+      "chooseBoss": "Escolha seu chefe",
+      "bossHint": "As criaturas, salas, itens e artefatos dependem do chefe escolhido."
     },
     "victory": {
       "kicker": "A lenda foi escrita",

@@ -1,9 +1,11 @@
 import { projectAbilityActionsForHero, type AbilityActionView } from "./abilityActions";
+import { projectManualArtifactActions, type ManualArtifactAction } from "../rules/artifactActivation";
 
 
 import { type HeroInventoryView, projectHeroInventory } from "./inventoryView";
 import { projectSkillChoice } from "./skillChoiceView";
 import type { TargetCandidate } from "../data/skillTypes";
+import type { AnyCard, EquipmentSlot } from "../data/cardTypes";
 import type { ModifierComponent } from "../ecs/types";
 import type { ChoiceOption, PauseReason, PendingEffect } from "../effects/stack";
 
@@ -118,6 +120,12 @@ function pausedViewOf(paused: PausedState | null): PausedView | null {
 	};
 }
 
+export type PendingRewardView = PendingReward & {
+	readonly cardType?: AnyCard["type"];
+	/** Equipamento declarado na carta revelada — informação visível ao jogador/bot. */
+	readonly equipmentSlot?: EquipmentSlot;
+};
+
 export interface PlayerView {
 	readonly status: GameStatus;
 	readonly mode: GameMode;
@@ -142,13 +150,14 @@ export interface PlayerView {
 	readonly groupXp: number;
 	readonly despertar: ColorIndex;
 	readonly groupArtifacts: readonly GroupArtifact[];
+	readonly artifactActions: readonly ManualArtifactAction[];
 	readonly roomsCleared: number;
 	readonly creaturesDefeated: number;
 	readonly bossCardId: string;
 	readonly bossCardName: string; // derivado de cardById(engine, bossCardId).name
 	readonly winner: string | undefined;
 	readonly paths: readonly string[];
-	readonly pendingRewards: readonly PendingReward[];
+	readonly pendingRewards: readonly PendingRewardView[];
 	readonly eventLog: readonly string[];
 	readonly alphaLog: readonly string[];
 	readonly damageFeedback: NonNullable<import("../state/gameState").AscensaoGame["damageFeedback"]>;
@@ -247,13 +256,22 @@ export function playerView(engine: GameEngine, state: GameState): PlayerView {
 		groupXp: gameOf(state).groupXp,
 		despertar: awakeningOf(state),
 		groupArtifacts: gameOf(state).groupArtifacts,
+		artifactActions: projectManualArtifactActions(engine, state),
 		roomsCleared: gameOf(state).roomsCleared,
 		creaturesDefeated: gameOf(state).creaturesDefeated,
 		bossCardId: gameOf(state).bossCardId,
 		bossCardName: cardName(engine, gameOf(state).bossCardId),
 		winner: gameOf(state).winner,
 		paths: gameOf(state).paths,
-		pendingRewards: gameOf(state).pendingRewards,
+		pendingRewards: gameOf(state).pendingRewards.map((reward) => {
+			const card = cardById(engine, reward.cardId);
+			return {
+				...reward,
+				cardType: card?.type,
+				...((card?.type === "item" || card?.type === "ally")
+					? { equipmentSlot: card.equipmentSlot } : {}),
+			};
+		}),
 		eventLog: gameOf(state).eventLog,
 		alphaLog: gameOf(state).alphaLog ?? [],
 		damageFeedback: gameOf(state).damageFeedback ?? [],
@@ -308,7 +326,7 @@ function resolveFromActor(engine: GameEngine, skillId: string, state: GameState)
 				return { kind: "room", id: cardId, name: cardName(engine, card.id) };
 			}
 		}
-		if (card.type === "item" || card.type === "artifact") {
+		if (card.type === "item" || card.type === "ally" || card.type === "artifact") {
 			// Passiva while_equipped — "from" é o item
 			return { kind: "item", id: cardId, name: cardName(engine, card.id) };
 		}

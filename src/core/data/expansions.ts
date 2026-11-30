@@ -17,6 +17,7 @@ export interface ExpansionPackage {
 	readonly openings?: Readonly<Record<string, string>>;
 	readonly cards: readonly ExpansionCard[];
 	readonly skills?: readonly SkillDefinition[];
+	readonly skillLocales?: Readonly<Record<string, { readonly name?: string; readonly label?: string; readonly text?: string }>>;
 	readonly abilities?: readonly AbilityDefinition[];
 }
 export interface BossPackage {
@@ -52,13 +53,36 @@ function registerCard(card: ExpansionCard, expansionId: string): void {
 		!Array.isArray(card.skills)) {
 		throw new Error("Carta inválida na expansão " + expansionId);
 	}
+	if (card.type === "ally") {
+		if (card.equipmentSlot !== "ally" || "itemClass" in card) {
+			throw new Error("Aliado requer slot próprio e não pode usar itemClass: " + card.id);
+		}
+		if (card.grants?.some((grant) =>
+			grant.activation.consumeSource && grant.activation.consumeSource !== "none")) {
+			throw new Error("Aliado não pode ser consumido: " + card.id);
+		}
+	}
 	if (metadata.has(card.id)) throw new Error("ID de carta duplicado entre expansões: " + card.id);
-	if (card.image && !/^images\/[^/]+\.webp$/.test(card.image)) {
+	if (card.image && !/^images\/[^/]+\.(?:webp|png)$/.test(card.image)) {
 		throw new Error("Imagem com caminho inválido: " + card.image);
 	}
 	metadata.set(card.id, { name: card.name, image: card.image, expansionId });
 	const { name: _name, image: _image, ...mechanics } = card;
 	cards.push(mechanics as AnyCard);
+}
+
+function validateInitialRoom(pack: ExpansionPackage): void {
+	const canStart = pack.cards.some((card) =>
+		card.type === "room" &&
+		(card.xp ?? 0) === 0 &&
+		card.enemiesByPlayers[0] <= 1 &&
+		!card.specialCreatureId,
+	);
+	if (!canStart) {
+		throw new Error(
+			`Expansão ${pack.id} sem sala inicial válida: requer sala comum de 0 XP, com até 1 inimigo para um herói e sem subchefe.`,
+		);
+	}
 }
 
 for (const entry of config.expansions) {
@@ -74,8 +98,13 @@ for (const entry of config.expansions) {
 	if (!pack || pack.id !== entry.id || !pack.name || !Array.isArray(pack.cards)) {
 		throw new Error("Pacote de expansão inválido ou ausente: " + entry.id);
 	}
+	validateInitialRoom(pack);
 	enabled.push(pack);
 	for (const card of pack.cards) registerCard(card, pack.id);
+	for (const [id, locale] of Object.entries(pack.skillLocales ?? {})) {
+		if (bossSkillLocales.has(id)) throw new Error("ID de texto de habilidade duplicado: " + id);
+		bossSkillLocales.set(id, locale);
+	}
 	if (pack.boss) {
 		if (pack.boss !== "boss.json") throw new Error("Referência inválida de boss: " + pack.boss);
 		const boss = bossDocuments["../../../assets/expansions/" + pack.id + "/boss.json"];

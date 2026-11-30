@@ -3,6 +3,7 @@ import { translate } from "@/i18n";
 // Layout: TopBar · Board (tabuleiro coletivo) · HeroFocusPanel (herói em foco).
 
 import { UseItemModal } from "@/ui/components/modals/UseItemModal";
+import { UseArtifactModal } from "@/ui/components/modals/UseArtifactModal";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Action } from "@/core/actions/types";
@@ -134,6 +135,7 @@ export function Exploration({
 		heroId: string;
 		itemId?: string;
 	} | null>(null);
+	const [artifactUse, setArtifactUse] = useState<{ artifactId: string; abilityId: string } | null>(null);
 	const { view, ui, journal, dispatch, setFocusedHero, heroActionsFor } =
 		useGameStore();
 	const [detailCard, setDetailCard] = useState<CardDetailState | null>(null);
@@ -205,7 +207,7 @@ export function Exploration({
 			(status === "DIRECT_DAMAGE" || status === "CHECK_COMBAT_END")
 		)
 			return;
-		if (view.pendingTriggerInterrupt || view.pendingSkillChoice || view.pendingSkillTarget) return;
+		if (view.pendingTriggerInterrupt || view.pendingSkillChoice || view.pendingSkillTarget || view.combat?.pendingDiceSelection) return;
 		if (status === "DIRECT_DAMAGE" && !view.combat) return;
 		const action = AUTO_ADVANCE[status];
 		if (!action) return;
@@ -230,12 +232,21 @@ export function Exploration({
 		return () => clearTimeout(t);
 	}, [attackPromptTrigger, hasShownFirstAttackHint]);
 
+	function openArtifactUse(artifactId: string, abilityId: string) {
+		const action = view.artifactActions.find((entry) =>
+			entry.artifactId === artifactId && entry.abilityId === abilityId && entry.available);
+		if (action) {
+			setDetailCard(null);
+			setArtifactUse({ artifactId, abilityId });
+		}
+	}
+
 	function openCardDetail(id: string, cardType: CardType) {
 		setDetailCard({ id, cardType });
 		if (tutorialAbilityMode && cardType === "hero") onTutorialAbilityCardInspect?.();
 	}
 
-	// Clique em card de herói: muda foco + seleciona para combate se válido
+	// Clique apenas inspeciona; atacar exige arrastar até o alvo ou escolher Atacar.
 	function handleHeroClick(h: HeroView) {
 		if (h.status !== "active") return;
 		// The drag lesson must not change combat phase on a harmless click.
@@ -245,20 +256,26 @@ export function Exploration({
 			return;
 		}
 		setFocusedHero(h.id);
+		// Nos arquivos de combate/habilidades, o toque de ataque seleciona
+		// o atacante real. Fora deles, o clique apenas inspeciona a carta.
+		if (
+			(tutorialCombatMode && (
+				tutorialStepId === "combat-select-hero" ||
+				(tutorialStepId === "combat-drag" && tutorialCombatMethod === "tap")
+			)) ||
+			(tutorialAbilityMode && (
+				tutorialStepId === "hunter-attack" ||
+				tutorialStepId === "fury-trigger"
+			))
+		) {
+			setShowHeroFocus(false);
+			if (combat?.phase === "selecting_hero")
+				dispatch({ type: "CHOOSE_HERO_FOR_ROUND", payload: { heroId: h.id } });
+			return;
+		}
 		if (tutorialInventoryMode && !tutorialInventoryOpen) {
 			setShowHeroFocus(false);
 			onTutorialInventoryHeroSelected?.();
-			return;
-		}
-		if (
-			(status === "HERO_ACTION" || status === "BOSS_COMBAT") &&
-			combat?.phase === "selecting_hero" &&
-			!combat.heroesActed.includes(h.id)
-		) {
-			// Toque é o caminho principal: primeiro escolhe o herói, depois o alvo.
-			setShowHeroFocus(false);
-			setCombatAttackHintVisible(false);
-			dispatch({ type: "CHOOSE_HERO_FOR_ROUND", payload: { heroId: h.id } });
 			return;
 		}
 		// In combat training a second hero click must never open a panel over
@@ -327,6 +344,16 @@ export function Exploration({
 	}, [showHeroFocus]);
 
 	function handleAttack() {
+		const heroId = focusedHero?.id;
+		if (!heroId || !heroActionsFor(heroId).canStartAttack) return;
+		if (combat?.phase === "selecting_target" && combat.selectedHeroId !== heroId) {
+			// Trocar o atacante exige decisão explícita; apenas focar não muda a ação.
+			dispatch({ type: "CANCEL_HERO_SELECTION" });
+		}
+		if (combat?.phase === "selecting_hero" ||
+			(combat?.phase === "selecting_target" && combat.selectedHeroId !== heroId)) {
+			dispatch({ type: "CHOOSE_HERO_FOR_ROUND", payload: { heroId } });
+		}
 		setShowHeroFocus(false);
 		setCombatAttackHintVisible(true);
 	}
@@ -349,7 +376,7 @@ export function Exploration({
 	}
 
 	function handleUsePower() {
-		const heroId = combat?.selectedHeroId ?? focusedHero?.id;
+		const heroId = focusedHero?.id ?? combat?.selectedHeroId;
 		if (!heroId) return;
 		setCombatAttackHintVisible(false);
 		if (tutorialAbilityMode) setShowHeroFocus(false);
@@ -363,11 +390,14 @@ export function Exploration({
 		dispatch({ type: "DECLARE_FLEE", payload: { heroId } });
 	}
 
-	function handleUseSkill(skillId: string, sourceId: string) {
+	function handleUseSkill(skillId: string, sourceId: string, cancelPreparation = false) {
 		if (tutorialAbilityMode) setShowHeroFocus(false);
 		dispatch({
 			type: "USE_SKILL",
-			payload: { skillId, sourceId },
+			payload: {
+				skillId, sourceId,
+				...(cancelPreparation ? { params: { cancelPreparation: true } } : {}),
+			},
 		});
 	}
 
@@ -402,8 +432,10 @@ export function Exploration({
 					<div className="game-play-space">
 						{/* TABULEIRO */}
 						<div className="game-board-surface">
+							{/* O Arquivo IV termina com lições de observação, não com rolagens. */}
 							<Board
 								tutorialMode={tutorialMode}
+								suppressDiceOverlay={tutorialAbilityMode && ["passive-effect", "ability-limits", "abilities-completion"].includes(tutorialStepId ?? "")}
 								tutorialRevealEnabled={tutorialRevealEnabled}
 								onTutorialReveal={() => dispatch({ type: "REVEAL_ROOM" })}
 								view={view}
@@ -422,13 +454,15 @@ export function Exploration({
 									openCardDetail(view.currentRoom.cardId, "room")
 								}
 								onCardDetail={openCardDetail}
+								onArtifactUse={openArtifactUse}
 								onRevealBoss={() => dispatch({ type: "REVEAL_BOSS" })}
 								onContinueExploration={() =>
 									dispatch({ type: "CONTINUE_EXPLORATION" })
 								}
 								onResolve={handleResolveAttack}
 								onConfirmDiceRoll={(payload) => dispatch({ type: "CONFIRM_DICE_ROLL", payload })}
-								onSelectDie={(side, index, value) =>
+								onCancelDiceSelection={() => dispatch({ type: "CANCEL_DICE_SELECTION" })}
+									onSelectDie={(side, index, value) =>
 									dispatch({
 										type: "SELECT_DIE",
 										payload: { side, index, value },
@@ -453,7 +487,8 @@ export function Exploration({
 										{translate("game:screens.exploration.text001")}{" "}</button>
 								)}
 							<DungeonAwakeningMarker current={view.despertar} />
-							<GroupArtifactPanel view={view} onArtifactClick={openCardDetail} />
+							<GroupArtifactPanel view={view} onArtifactClick={openCardDetail}
+								onArtifactUse={openArtifactUse} cardImageUrls={cardImageUrls} />
 							<div className="game-influence-panel">
 								<InfluencePanel influences={view.activeInfluences} />
 							</div>
@@ -607,6 +642,8 @@ export function Exploration({
 							entries={view.eventLog}
 							view={view}
 							onArtifactClick={openCardDetail}
+							onArtifactUse={openArtifactUse}
+							cardImageUrls={cardImageUrls}
 							onClose={() => setPortableDrawer(null)}
 						/>
 					)}
@@ -629,6 +666,12 @@ export function Exploration({
 						)}
 
 					{/* Modais */}
+					{artifactUse && (() => {
+						const action = view.artifactActions.find((entry) =>
+							entry.artifactId === artifactUse.artifactId &&
+							entry.abilityId === artifactUse.abilityId);
+						return action ? <UseArtifactModal action={action} onClose={() => setArtifactUse(null)} /> : null;
+					})()}
 					{itemUse && (
 						<UseItemModal
 							heroId={itemUse.heroId}
@@ -648,6 +691,12 @@ export function Exploration({
 							cardType={detailCard.cardType}
 							imageUrl={getCardImageUrl(cardImageUrls, detailCard.id)}
 							onClose={() => setDetailCard(null)}
+							onUseArtifact={(() => {
+								const action = view.artifactActions.find((entry) => entry.artifactId === detailCard.id);
+								return action?.available ? () => openArtifactUse(detailCard.id, action.abilityId) : undefined;
+							})()}
+							artifactUseReason={view.artifactActions.find((entry) =>
+								entry.artifactId === detailCard.id)?.reason}
 							onUseItem={
 								detailCard.heroId &&
 								heroActionsFor(detailCard.heroId).usableItems?.some(
@@ -703,6 +752,8 @@ function PortableGameDrawer({
 	entries,
 	view,
 	onArtifactClick,
+	onArtifactUse,
+	cardImageUrls,
 	onClose,
 }: {
 	type: Exclude<PortableDrawer, null>;
@@ -711,6 +762,8 @@ function PortableGameDrawer({
 	entries: PlayerView["eventLog"];
 	view: PlayerView;
 	onArtifactClick: (id: string, type: CardType) => void;
+	onArtifactUse: (artifactId: string, abilityId: string) => void;
+	cardImageUrls?: ReturnType<typeof useCardImages>;
 	onClose: () => void;
 }) {
 	const title =
@@ -748,8 +801,9 @@ function PortableGameDrawer({
 					{type === "awakening" ? (
 						<>
 							<DungeonAwakeningMarker current={despertar} />
-							<GroupArtifactPanel view={view} onArtifactClick={onArtifactClick} />
-							<BoardFooter view={view} onArtifactClick={onArtifactClick} />
+							<GroupArtifactPanel view={view} onArtifactClick={onArtifactClick}
+								onArtifactUse={onArtifactUse} cardImageUrls={cardImageUrls} />
+							<BoardFooter view={view} onArtifactClick={onArtifactClick} onArtifactUse={onArtifactUse} />
 						</>
 					) : null}
 					{type === "influences" ? (

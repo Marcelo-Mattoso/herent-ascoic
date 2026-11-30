@@ -49,6 +49,7 @@ export type ConditionNode =
 			readonly left: ExprNode;
 			readonly right: ExprNode;
 	  }
+	| { readonly kind: "room_has_tag"; readonly tag: string }
 	| { readonly kind: "and"; readonly children: readonly ConditionNode[] }
 	| { readonly kind: "or"; readonly children: readonly ConditionNode[] }
 	| { readonly kind: "not"; readonly child: ConditionNode }
@@ -92,6 +93,37 @@ export type EffectNode =
 			readonly kind: "i_heal";
 			readonly to: string;
 			readonly amount: ExprNode;
+	  }
+	| {
+			readonly kind: "i_apply_poison";
+			readonly to: string;
+			readonly damage: ExprNode;
+			readonly rounds: ExprNode;
+			/** Metadados de proveniência acrescentados pelo avaliador. */
+			readonly sourceId?: string;
+			readonly effectId?: string;
+	  }
+	| { readonly kind: "i_consume_poison_stacks"; readonly to: string; readonly damagePerStack: number }
+	| {
+			readonly kind: "i_poison_ward";
+			readonly to: string;
+			readonly mode: "remove_one" | "block_next" | "reduce_next";
+			readonly value?: number;
+			/** Identifica qual habilidade/item removeu o veneno. */
+			readonly removerSourceId?: string;
+			readonly removerSkillId?: string;
+	  }
+	| {
+			readonly kind: "i_apply_damage_over_time";
+			readonly to: string;
+			readonly status: string;
+			readonly effectId?: string;
+			/** Entidade de origem resolvida pelo evaluator, não exigida na carta. */
+			readonly sourceId?: string;
+			readonly damage: ExprNode;
+			readonly rounds: ExprNode;
+			readonly increaseOverTime?: boolean;
+			readonly decreaseOverTime?: boolean;
 	  }
 	| { readonly kind: "i_full_heal"; readonly to: string }
 	| { readonly kind: "i_prevent_destroy"; readonly to: string }
@@ -210,10 +242,15 @@ export type EffectNode =
 	| {
 			readonly kind: "i_dispel";
 			readonly category: string;
+			readonly removerSourceId?: string;
+			readonly removerSkillId?: string;
 	  }
 	| {
 			readonly kind: "i_remove_status";
 			readonly status: string;
+			readonly to?: string;
+			readonly removerSourceId?: string;
+			readonly removerSkillId?: string;
 	  };
 
 // ── Trigger v2 (patch-21 Lote B) ────────────────────────────────────────────
