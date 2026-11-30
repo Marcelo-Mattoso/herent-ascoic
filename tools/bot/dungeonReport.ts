@@ -44,7 +44,7 @@ function selectList<T extends string>(flag: string, input: string | undefined,
   if (!input || input.startsWith("--")) throw new Error(flag + " exige IDs separados por vírgula.");
   const selected = input.split(",").map(value => normalize(value.trim()));
   if (selected.some(value => !value || !allowed.includes(value as T)))
-    throw new Error(flag + ": opção desconhecida. Válidas: " + allowed.join(", "));
+    throw new Error(flag + ": valor desconhecido. Válidos: " + allowed.join(", "));
   if (new Set(selected).size !== selected.length)
     throw new Error(flag + ": remova valores duplicados.");
   return selected as T[];
