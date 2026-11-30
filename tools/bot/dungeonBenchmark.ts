@@ -3,6 +3,7 @@ import type { GameBalance } from "@/core/gameEngine";
 import type { PoisonTelemetry } from "@/core/rules/poisonTelemetry";
 import { preparedTransitions } from "./preparedTelemetry";
 import { observeAbilityStep } from "./abilityTelemetry";
+import { newExecutedPowerTraces } from "./powerTrace";
 import { deckOf } from "@/core/state/access";
 import { playerView } from "@/core/projection/playerView";
 import { gameOf } from "@/engine/state";
@@ -52,6 +53,12 @@ export interface PowerTimingStage {
   readonly chargesConsumed: number;
   readonly usesById: Readonly<Record<string, number>>;
   readonly effectsById: Readonly<Record<string, number>>;
+  /** Traços de execução só existem quando o executor tinha tracing ativado. */
+  readonly traceAvailable?: boolean;
+  readonly executedTraces?: number;
+  readonly hpChangeTraces?: number;
+  /** Chave sourceCardId::abilityId; fontes de artefatos ficam excluídas. */
+  readonly executedTracesBySource?: Readonly<Record<string, number>>;
 }
 
 export interface ProgressionTelemetry {
@@ -339,10 +346,13 @@ export function runBenchmarkCase(
 	const chosenAtBossById: Record<string, number> = {};
   type PowerPhase = "beforeBoss" | "atBoss";
   type MutableTiming = { uses: number; effectfulUses: number; effectEvents: number;
-    chargesConsumed: number; usesById: Record<string, number>; effectsById: Record<string, number> };
+    chargesConsumed: number; usesById: Record<string, number>; effectsById: Record<string, number>;
+    traceAvailable: boolean; executedTraces: number; hpChangeTraces: number;
+    executedTracesBySource: Record<string, number> };
   const freshTiming = (): MutableTiming => ({
     uses: 0, effectfulUses: 0, effectEvents: 0, chargesConsumed: 0,
-    usesById: {}, effectsById: {},
+    usesById: {}, effectsById: {}, traceAvailable: false,
+    executedTraces: 0, hpChangeTraces: 0, executedTracesBySource: {},
   });
   const powerTiming: Record<PowerPhase, MutableTiming> = {
     beforeBoss: freshTiming(), atBoss: freshTiming(),
@@ -372,6 +382,21 @@ export function runBenchmarkCase(
 			step.before.enemies.some((enemy) => enemy.id === "boss" && enemy.status === "active");
     const phase: PowerPhase = inBoss ? "atBoss" : "beforeBoss";
     const powerEffectsThisStep = new Set<string>();
+    const beforeGame = gameOf(step.beforeState);
+    const afterGame = gameOf(step.afterState);
+    // Traces: execução do motor (não sinônimo de habilidade útil).
+    if (afterGame.abilityTraceEnabled) {
+      const stage = powerTiming[phase];
+      stage.traceAvailable = true;
+      const last = beforeGame.abilityTrace?.at(-1)?.sequence ?? 0;
+      for (const execution of newExecutedPowerTraces(last, afterGame.abilityTrace)) {
+        if (skillById(engine, execution.abilityId)?.category !== "hero_power") continue;
+        stage.executedTraces++;
+        const source = execution.sourceCardId + "::" + execution.abilityId;
+        stage.executedTracesBySource[source] = (stage.executedTracesBySource[source] ?? 0) + 1;
+        if (Object.values(execution.hpDelta).some(delta => delta !== 0)) stage.hpChangeTraces++;
+      }
+    }
 		const heroAbilityId = (move: typeof step.chosen): string | undefined => {
 			if (move.action.type === "USE_SKILL") {
 				const { sourceId, skillId } = move.action.payload;
