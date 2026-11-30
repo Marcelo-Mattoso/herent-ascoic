@@ -229,6 +229,7 @@ describe("diagnósticos P0", () => {
     expect(summarizeReportDiagnostics(records).powerTimingByProfile).toEqual([{
       profile: "power-player", games: 1, beforeBossUses: 1,
       atBossUses: 1, effectfulUses: 1, effectEvents: 2,
+      tracedGames: 0, executedTraces: 0, hpChangeTraces: 0,
     }]);
   });
 

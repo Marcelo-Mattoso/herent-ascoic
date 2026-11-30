@@ -285,3 +285,5 @@ npm run bot:leveling-report -- --quick-solo --dry-run
 ```
 
 Cada execução grava `report.json` e o novo `solo-playtest.md` com tabelas **por expansão e perfil**, um herói por linha e cinco dificuldades nas colunas. Células têm **V/D/I** (vitórias, derrotas, impasses), com amostra explícita. Dificuldades difíceis/pesadelo são observacionais. Números 100%/75%/50% (combatentes) e 75%/50%/25% (demais) são referências de design, não travas matemáticas; 80–90% no Muito Fácil é jogável. O `--quick-solo` não muda o comportamento das IAs, apenas seleciona quantas partidas executar.
+
+P0.3 **não corrige** os seis impasses conhecidos e não altera cartas ou balanceamento. A política Power Player agora dá prioridade a cura/defesa quando há risco imediato de morte mesmo antes do chefe (testes em `powerTactics.test.ts`). A telemetria diferencia **uso de poder**, **mudança observável** e **execução identificada por fonte** no trace do motor. Partidas sem tracing não devem ser interpretadas como sem efeito; `tracedGames` explicita a cobertura. Isso não altera a forma de escolher ações dos perfis Casual ou Explorer.

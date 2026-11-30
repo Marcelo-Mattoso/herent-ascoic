@@ -105,6 +105,9 @@ export interface BenchmarkDiagnostics {
     readonly atBossUses: number;
     readonly effectfulUses: number;
     readonly effectEvents: number;
+    readonly tracedGames: number;
+    readonly executedTraces: number;
+    readonly hpChangeTraces: number;
   }[];
   readonly powerUsageByProfile: readonly {
     readonly profile: BenchmarkTrial["profile"];
@@ -435,6 +438,15 @@ export function summarizeReportDiagnostics(trials: readonly BenchmarkTrial[]): B
         effectEvents: games.reduce((sum, trial) => sum +
           (trial.progression?.powerTiming?.beforeBoss.effectEvents ?? 0) +
           (trial.progression?.powerTiming?.atBoss.effectEvents ?? 0), 0),
+        tracedGames: games.filter(trial =>
+          trial.progression?.powerTiming?.beforeBoss.traceAvailable ||
+          trial.progression?.powerTiming?.atBoss.traceAvailable).length,
+        executedTraces: games.reduce((sum, trial) => sum +
+          (trial.progression?.powerTiming?.beforeBoss.executedTraces ?? 0) +
+          (trial.progression?.powerTiming?.atBoss.executedTraces ?? 0), 0),
+        hpChangeTraces: games.reduce((sum, trial) => sum +
+          (trial.progression?.powerTiming?.beforeBoss.hpChangeTraces ?? 0) +
+          (trial.progression?.powerTiming?.atBoss.hpChangeTraces ?? 0), 0),
       };
     }),
     powerUsageByProfile: [...new Set(trials.map(trial => trial.profile))].map(profile => {
