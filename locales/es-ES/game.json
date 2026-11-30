@@ -313,7 +313,8 @@
       "replaceAlly": "Sustituir amuleto/aliado",
       "artifactType": "Artefacto",
       "itemType": "Objeto",
-      "cannotRecruitAlly": "Este héroe no puede reclutar a ese aliado."
+      "cannotRecruitAlly": "Este héroe no puede reclutar a ese aliado.",
+      "allyRecruitmentNotice": "Los aliados deben reclutarse inmediatamente. No pueden ir a la mochila; los aliados descartados o sustituidos abandonan definitivamente esta partida."
     },
     "itemChip": {
       "slotLabels": {

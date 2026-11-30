@@ -1152,7 +1152,7 @@ export function InventarioGrupo({
 								)}
 								{mesaItens.some((r) => getCardById(r.cardId)?.type === "ally") && (
 					<p role="note" style={{ fontSize: 11, color: UI.textSecondary, margin: "6px 0" }}>
-						Aliados devem ser recrutados imediatamente. Não podem ir para a mochila; os dispensados ou substituídos saem definitivamente desta partida.
+						{translate("game:components.inventarioGrupo.allyRecruitmentNotice")}
 					</p>
 				)}
 								<div className="inventory-card-grid">
