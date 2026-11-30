@@ -58,6 +58,12 @@ describe("P0.2: custo de oportunidade e reserva de poderes", () => {
     expect(scoreStrategicPower({ ...boss.view, decks: used.decks }, ability, boss.self, 160)).toBe(-1);
   });
 
+  it("P0.3: cura emergencial precede guardar poder antes do chefe, mesmo sem progresso", () => {
+    const { ability, make } = fixture("hero_white_ashes_sister", "witch_power_white_ash_mercy");
+    const endangered = make(2, false);
+    expect(scoreStrategicPower(endangered.view, ability, endangered.self, 180, 5)).toBeGreaterThan(270);
+  });
+
   it("conserva cura completa fora do chefe quando não há ferimentos", () => {
     const { ability, hero, make } = fixture("hero_white_ashes_sister", "witch_power_white_ash_mercy");
     const safe = make(hero.maxLife, false);
