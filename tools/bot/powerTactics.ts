@@ -40,7 +40,9 @@ export function scoreStrategicPower(view: PlayerView, ability: AbilityMove,
     (kinds.has("p_modifier") || kinds.has("i_prevent_destroy"));
   if (healing) {
     if (!wounded && !healingAlternative) return -1;
-    if (wounded && lethal) return 290 - opportunity - stagnantPenalty;
+    // Emergência real: não guardar a cura até o herói morrer.
+    // A penalidade por estagnação não deve despriorizar um resgate imediato.
+    if (wounded && lethal) return 315 - Math.min(20, opportunity);
     if (wounded && weakest <= 0.35) return 255 - opportunity - stagnantPenalty;
     if (boss && wounded && (missing >= 5 || weakest <= 0.65))
       return 235 - opportunity - stagnantPenalty;
@@ -60,7 +62,7 @@ export function scoreStrategicPower(view: PlayerView, ability: AbilityMove,
   if (defense && !offense) {
     if (!enemies.length) return -1;
     // Proteção breve não justifica sacrificar um ataque com vida saudável.
-    if (lethal) return 270 + heroes.length * 5 - opportunity - stagnantPenalty;
+    if (lethal) return 305 + heroes.length * 5 - Math.min(20, opportunity);
     if (boss && heroes.length > 1)
       return 170 + heroes.length * 12 - opportunity - stagnantPenalty;
     if (boss && weakest <= 0.5) return 170 - opportunity - stagnantPenalty;
@@ -70,7 +72,8 @@ export function scoreStrategicPower(view: PlayerView, ability: AbilityMove,
     if (!enemies.length) return -1;
     if (boss) return 245 - opportunity;
     // Antes do chefe, salvar uma partida em risco supera guardar a carga.
-    if (threatened && weakest <= 0.5) return 215 - opportunity;
+    if (threatened && weakest <= 0.5)
+      return lethal ? 270 - Math.min(20, opportunity) : 215 - opportunity;
     return 40;
   }
   // Poder não classificado: baixa prioridade fora do chefe; sem "bônus grátis".
