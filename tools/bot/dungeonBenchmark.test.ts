@@ -1,4 +1,5 @@
 import { runInNewContext } from "node:vm";
+import { renderSoloPlaytestMarkdown } from "./soloPlaytest";
 import { describe, expect, it } from "vitest";
 import { parseDungeonReportArgs } from "./dungeonReport";
 import { createHeadlessPort } from "./port";
@@ -140,6 +141,7 @@ describe("ensaio pareado de masmorra", () => {
 		expect(html).toContain("Masmorra igual");
 		expect(renderDungeonReportCsv(trials).split("\n")).toHaveLength(5);
 		expect(renderDungeonReportMarkdown(report)).toContain("Impasses");
+    expect(renderSoloPlaytestMarkdown(report)).toContain("1 V / 1 D / 1 I (3)");
 	});
 	it("reconhece curas pelo efeito do catálogo, não pela palavra poção", () => {
 		expect(itemHealingAmount("item_lesser_vigor_potion")).toBe(2);
