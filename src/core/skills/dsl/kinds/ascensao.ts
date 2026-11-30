@@ -2,7 +2,13 @@ import { z } from "zod";
 import { defineCondition, type RefResolver } from "../../../../engine/kinds";
 import type { GameKindPackage } from "../../../gameEngine";
 import { recordEvent } from "../../../events/record";
+import { applyPoisonStatus } from "../../../rules/poison";
+import { poisonOriginLabel } from "../../../rules/poisonTelemetry";
+import { applyDamageOverTimeStatus, matchesDamageOverTimeStatus, parseDamageOverTimeCondition } from "../../../rules/damageOverTime";
 import { discardFromDungeonDeck } from "../../../reducer/exploration";
+import { reconcileEquipmentMaximumLife } from "../../../rules/equipmentLife";
+import { isRetiredAlly, retireAllies } from "../../../rules/allyLifecycle";
+import { refRequirementMet, skillsOf, type GameEngine } from "../../../gameEngine";
 import { log, mapEnemy, mapHero, shuffleRng } from "../../../reducer/utils";
 import type { ColorIndex } from "../../../state/color";
 import type {
@@ -39,14 +45,15 @@ const BLOCK_TARGETS = [
 ] as const;
 const REWARD_TYPES = ["item", "artifact"] as const;
 
-function discardFirstAvailableItem(state: GameState): GameState {
+function discardFirstAvailableItem(engine: GameEngine, state: GameState): GameState {
 	const heroWithBackpack = heroesOf(state).find(
 		(h) => h.status === "active" && h.backpack.length > 0,
 	);
 	if (heroWithBackpack) {
 		const [removed, ...rest] = heroWithBackpack.backpack;
 		return log(
-			mapHero(state, heroWithBackpack.id, (h) => ({ ...h, backpack: rest })),
+			retireAllies(engine, mapHero(state, heroWithBackpack.id, (h) => ({ ...h, backpack: rest })),
+				removed ? [removed] : []),
 			`Tributo: ${removed} descartado da mochila.`,
 		);
 	}
@@ -61,11 +68,11 @@ function discardFirstAvailableItem(state: GameState): GameState {
 		).find((k) => heroWithItem.activeItems[k]);
 		if (slot) {
 			return log(
-				mapHero(state, heroWithItem.id, (h) => {
+				retireAllies(engine, reconcileEquipmentMaximumLife(engine, state, mapHero(state, heroWithItem.id, (h) => {
 					const items = { ...h.activeItems };
 					delete items[slot];
 					return { ...h, activeItems: items };
-				}),
+				})), heroWithItem.activeItems[slot] ? [heroWithItem.activeItems[slot]!] : []),
 				`Tributo: ${heroWithItem.activeItems[slot]} descartado.`,
 			);
 		}
@@ -152,7 +159,9 @@ const revealDungeon = effectKind({
 		const count = (effect["count"] as number) ?? 1;
 		const skillId = (pending.source as string | undefined) ?? "reveal_dungeon";
 		const topCards = deckOf(state, "dungeonDeck").available.slice(0, count);
-		if (topCards.length === 0) return log(state, "Deck de dungeon vazio.");
+		// Uma carta visível não oferece escolha; a seleção real de caminhos ocorre
+		// antes de entrar na próxima sala, quando há pelo menos duas opções.
+		if (topCards.length <= 1) return state;
 		const options = [
 			...topCards.map((name, i) => ({
 				id: `card_${i}`,
@@ -186,6 +195,7 @@ const grantReward = effectKind({
 	resolve: (state, effect) => {
 		const cardId = (effect["cardId"] ?? effect["cardName"]) as string;
 		const rewardType = effect["rewardType"] as "item" | "artifact";
+		if (rewardType === "item" && isRetiredAlly(state, cardId)) return state;
 		if (rewardType === "artifact") {
 			return log(
 				withGame(state, (prevGame) => ({ ...prevGame, groupArtifacts: [
@@ -333,7 +343,7 @@ const discard = effectKind({
 		if (pile === "item") {
 			let next = state;
 			for (let i = 0; i < count; i++) {
-				next = discardFirstAvailableItem(next);
+				next = discardFirstAvailableItem(engine, next);
 			}
 			return next;
 		}
@@ -520,13 +530,13 @@ const hasCondition = defineCondition<never, never, EvalCtx>({
 		const entityId = resolveEntityRef(of, ctx);
 		if (!entityId) return false;
 		const hero = heroesOf(ctx.state).find((h) => h.id === entityId);
-		if (hero) return hero.conditions.includes(conditionType);
+		if (hero) return hero.conditions.some((value) => value === conditionType || matchesDamageOverTimeStatus(value, conditionType));
 		const enemy = enemiesOf(ctx.state).find((e) => e.id === entityId);
 		if (!enemy) return false;
 		if (conditionType === "boss_or_subboss") {
 			return enemy.id === "boss" || Boolean(enemy.isSubboss);
 		}
-		return enemy.conditions.includes(conditionType);
+		return enemy.conditions.some((value) => value === conditionType || matchesDamageOverTimeStatus(value, conditionType));
 	},
 });
 
@@ -632,6 +642,7 @@ const ascensaoRefs: RefResolver<EvalCtx>[] = [
 					return heroesOf(ctx.state)
 						.filter((h) => h.status === "active")
 						.map((h) => h.id);
+				case "enemies":
 				case "all_enemies":
 					return enemiesOf(ctx.state)
 						.filter((e) => e.status === "active")
@@ -642,9 +653,155 @@ const ascensaoRefs: RefResolver<EvalCtx>[] = [
 	},
 ];
 
+const applyDamageOverTimeKind = effectKind({
+	kind: "i_apply_damage_over_time",
+	schema: z.object({
+		kind: z.literal("i_apply_damage_over_time"),
+		to: z.string(),
+		status: z.string().min(1),
+		effectId: z.string().min(1).optional(),
+		damage: ExprNodeSchema,
+		rounds: ExprNodeSchema,
+		increaseOverTime: z.boolean().optional(),
+		decreaseOverTime: z.boolean().optional(),
+	}).refine((value) => !(value.increaseOverTime && value.decreaseOverTime), {
+		message: "increaseOverTime e decreaseOverTime não podem ser true simultaneamente",
+	}),
+	evaluate: (node, ctx) => {
+		const to = resolveEntityRef(node.to, ctx);
+		if (!to) return unresolvedEntityRef(ctx, node.kind, node.to);
+		return ctx.action.pushEffect({
+			kind: "i_apply_damage_over_time", to,
+			status: node.status, effectId: node.effectId ?? ctx.skillId,
+			sourceId: ctx.sourceId ?? "system",
+			damage: resolveExpr(node.damage, ctx),
+			rounds: resolveExpr(node.rounds, ctx),
+			increaseOverTime: node.increaseOverTime ?? false,
+			decreaseOverTime: node.decreaseOverTime ?? false,
+		});
+	},
+	resolve: (state, effect) => applyDamageOverTimeStatus(
+		state, targetOf(effect) ?? "", {
+			status: String(effect["status"] ?? ""),
+			sourceId: String(effect["sourceId"] ?? ""),
+			effectId: String(effect["effectId"] ?? ""),
+			damage: Number(effect["damage"]),
+			rounds: Number(effect["rounds"]),
+			increaseOverTime: effect["increaseOverTime"] === true,
+			decreaseOverTime: effect["decreaseOverTime"] === true,
+		},
+	),
+});
+
+
+/** Generic poison ward and selective stack removal for expansion items. */
+const poisonWardKind = effectKind({
+  kind: "i_poison_ward",
+  schema: z.object({
+    kind: z.literal("i_poison_ward"),
+    to: z.string(),
+    mode: z.enum(["remove_one", "block_next", "reduce_next"]),
+    value: z.number().int().positive().default(1),
+    removerSourceId: z.string().optional(),
+    removerSkillId: z.string().optional(),
+  }),
+  evaluate: (node, ctx) => {
+    const to = resolveEntityRef(node.to, ctx);
+    if (!to) return unresolvedEntityRef(ctx, node.kind, node.to);
+    return ctx.action.pushEffect({ kind: "i_poison_ward", to, mode: node.mode, value: node.value,
+      removerSkillId: ctx.skillId, removerSourceId: ctx.sourceId ?? "system" });
+  },
+  resolve: (state, effect) => {
+    const entity = targetOf(effect);
+    const mode = String(effect["mode"]);
+    const amount = Number(effect["value"] ?? 1);
+    const unit = [...heroesOf(state), ...enemiesOf(state)].find(u => u.id === entity);
+    if (!unit || !Number.isSafeInteger(amount) || amount < 1) return state;
+    if (mode === "remove_one") {
+      const index = unit.conditions.findIndex(c => matchesDamageOverTimeStatus(c, "poison") || c.startsWith("poison:"));
+      if (index < 0) return state;
+      return withUnitStats(state, unit.id, { conditions: unit.conditions.filter((_, i) => i !== index) },
+        { reason: "antidote", by: poisonOriginLabel(state, String(effect["removerSourceId"] ?? "system"),
+          String(effect["removerSkillId"] ?? "i_poison_ward")) });
+    }
+    const prefix = "poison_ward:" + mode + ":";
+    const existing = unit.conditions.find(c => c.startsWith(prefix));
+    const previous = existing ? Number(existing.slice(prefix.length)) : 0;
+    return withUnitStats(state, unit.id, {
+      conditions: [...unit.conditions.filter(c => !c.startsWith(prefix)), prefix + (Math.max(0, previous) + amount)],
+    });
+  },
+});
+
+/**
+ * Environment tags come from authored room skills, not from expansion names.
+ * Supports darkness/light, resonance, heat, fog, etc. in future dungeons.
+ */
+const roomHasTag = defineCondition<never, never, EvalCtx>({
+	kind: "room_has_tag",
+	schema: z.object({ kind: z.literal("room_has_tag"), tag: z.string().min(1) }),
+	test: (node, ctx) => {
+		const currentRoomId = gameOf(ctx.state).currentRoom?.cardId;
+		if (!currentRoomId) return false;
+		return skillsOf(ctx.engine, currentRoomId).some(({ def, ref }) =>
+			def.rules?.environmentTag === node["tag"] &&
+			refRequirementMet(ctx.engine, ctx.state, ref.requiresAwakening));
+	},
+});
+
+const hasDotStacks = defineCondition<never, never, EvalCtx>({
+  kind: "has_dot_stacks",
+  schema: z.object({
+    kind: z.literal("has_dot_stacks"),
+    of: z.string(),
+    status: z.string().min(1),
+    minimum: z.number().int().positive(),
+  }),
+  test: (node, ctx) => {
+    const id = resolveEntityRef(node["of"] as string, ctx);
+    const unit = [...heroesOf(ctx.state), ...enemiesOf(ctx.state)].find(u => u.id === id);
+    if (!unit) return false;
+    const status = String(node["status"]);
+    const count = unit.conditions.filter(raw => parseDamageOverTimeCondition(raw)?.status === status ||
+      (status === "poison" && raw.startsWith("poison:"))).length;
+    return count >= Number(node["minimum"]);
+  },
+});
+
+const applyPoisonKind = effectKind({
+	kind: "i_apply_poison",
+	schema: z.object({
+		kind: z.literal("i_apply_poison"),
+		to: z.string(),
+		damage: ExprNodeSchema,
+		rounds: ExprNodeSchema,
+		sourceId: z.string().optional(),
+		effectId: z.string().optional(),
+	}),
+	evaluate: (node, ctx) => {
+		const to = resolveEntityRef(node.to, ctx);
+		if (!to) return unresolvedEntityRef(ctx, node.kind, node.to);
+		return ctx.action.pushEffect({
+			kind: "i_apply_poison", to,
+			sourceId: ctx.sourceId ?? "system", effectId: ctx.skillId,
+			damage: resolveExpr(node.damage, ctx), rounds: resolveExpr(node.rounds, ctx),
+		});
+	},
+	resolve: (state, effect) => applyPoisonStatus(
+		state, targetOf(effect) ?? "", Number(effect["damage"]), Number(effect["rounds"]), {
+			sourceId: String(effect["sourceId"] ?? "legacy_unknown"),
+			effectId: String(effect["effectId"] ?? "legacy_poison"),
+		},
+	),
+});
+
 export const ascensaoPackage: GameKindPackage = {
 	id: "ascensao-heroica",
 	kinds: [
+		poisonWardKind,
+		hasDotStacks as unknown as GameKind,
+		applyDamageOverTimeKind,
+		applyPoisonKind,
 		advanceDungeon,
 		recoverDungeon,
 		revealDungeon,
@@ -656,6 +813,7 @@ export const ascensaoPackage: GameKindPackage = {
 		drawAndChoose,
 		block,
 		hasCondition as unknown as GameKind,
+		roomHasTag as unknown as GameKind,
 	],
 	refs: ascensaoRefs,
 };

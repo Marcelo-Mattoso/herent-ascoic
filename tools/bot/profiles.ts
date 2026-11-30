@@ -1,8 +1,13 @@
 import type { GoldenSetup } from "../golden/lib";
 import { BOT_HEROES, setupFromSeed } from "./play";
 
-export const BOT_PROFILES = ["casual", "power-player", "speedrunner", "explorer", "random"] as const;
+export const BOT_PROFILES = ["casual", "power-player", "explorer"] as const;
 export type BotProfile = typeof BOT_PROFILES[number];
+
+/** Só o Power Player consome pesos e combinações táticas promovidas. */
+export function usesLearnedStrategies(profile: BotProfile): profile is "power-player" {
+  return profile === "power-player";
+}
 
 const HERO_ALIASES: Readonly<Record<string, string>> = {
 	barbarian: "hero_crimson_barbarian",
@@ -26,11 +31,18 @@ export function parseBotDifficulty(value: string): GoldenSetup["difficulty"] {
 	throw new Error("--difficulty exige very_easy, easy, normal, hard ou nightmare.");
 }
 
+/** Alias ou identificador canônico; validação comum ao CLI solo e ao bot. */
+export function resolveBotHeroId(value: string): string {
+  const id = HERO_ALIASES[value] ?? value;
+  if (!BOT_HEROES.includes(id)) throw new Error("Herói desconhecido: " + value);
+  return id;
+}
+
 export function parseBotParty(value: string): string[] {
 	const heroes = value.split(",").map((entry) => HERO_ALIASES[entry.trim()] ?? entry.trim());
 	if (heroes.length < 1 || heroes.length > 4 || new Set(heroes).size !== heroes.length ||
 		heroes.some((id) => !BOT_HEROES.includes(id))) {
-		throw new Error("--heroes exige 1 a 4 heróis distintos: barbarian,paladin,cleric,rogue,warrior,necromancer,mage,hunter.");
+		throw new Error("--heroes exige 1 a 4 heróis distintos (alias ou ID do catálogo habilitado).");
 	}
 	return heroes;
 }

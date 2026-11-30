@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getBoss, getBossById, getAllCards } from "../../data/cards";
-import { getExpansionCardMetadata } from "../../data/expansions";
+import { getEnabledExpansions, getExpansionCardMetadata } from "../../data/expansions";
 import { SKILLS } from "../../data/skills";
 import { inlineBossDamageReduction, inlineBossHitBonus, markInlineBossSkillsUsed } from "../../rules/bossSkills";
 import { testEngine } from "../../__tests__/testEngine";
@@ -9,6 +9,9 @@ import { createInitialGameState } from "../../state/gameState";
 import { gameOf, withGame } from "../../../engine/state";
 import { handleRevealBoss } from "../boss";
 import { handleStartGame } from "../setup";
+import { ActivationTracker } from "../../state/activation";
+import { reducer } from "../index";
+import { heroesOf, deckOf } from "../../state/access";
 
 const bossId = "boss_azhakar";
 const heart = "artifact_ancient_ember_heart";
@@ -36,10 +39,31 @@ describe("boss separado por expansão", () => {
 		expect(boss?.artifactBonus).toEqual({ artifactId: heart, lifeBase: 16 });
 		expect(getBoss("inexistente")).toBeUndefined();
 		expect(getBossById(bossId)).toEqual(boss);
-		expect(getAllCards().filter((card) => card.type === "boss")).toHaveLength(1);
+		expect(getAllCards().filter((card) => card.type === "boss")).toHaveLength(3);
 		for (const skill of boss?.skills ?? []) {
 			expect(SKILLS.abilities.some((def) => def.id === skill.skillId)).toBe(true);
 		}
+	});
+
+	it("encerra a rodada do chefe quando todos os heróis já agiram, sem impasse", () => {
+		const started = handleStartGame(testEngine,
+			createInitialGameState({ heroCardIds: ["hero_deep_veil_necromancer"], bossCardId: bossId }), {
+			heroCardIds: ["hero_deep_veil_necromancer"], bossCardId: bossId,
+			difficulty: "easy", seed: 1, deferInitialRoomReveal: true,
+		});
+		const withThree = withGame(started, (game) => ({
+			...game,
+			groupArtifacts: artifactIds.map((cardId) => ({ cardId, carriedBy: null })),
+		}));
+		const fighting = handleRevealBoss(testEngine, withThree);
+		const heroId = heroesOf(fighting)[0]!.id;
+		const disabled = ActivationTracker.disableHeroForRound(testEngine, fighting, heroId, "teste sem ação");
+		const beforeRound = gameOf(disabled).combat!.round;
+		const next = reducer(testEngine, disabled, { type: "START_BOSS_COMBAT" });
+		expect(gameOf(next).status).toBe("BOSS_COMBAT");
+		expect(gameOf(next).combat?.round).toBe(beforeRound + 1);
+		expect(ActivationTracker.isHeroDisabledThisRound(next, heroId)).toBe(false);
+		expect(deckOf(next, "dungeonDeck").available).toEqual(deckOf(fighting, "dungeonDeck").available);
 	});
 
 	it("não revela o boss com menos de três artefatos", () => {
@@ -95,4 +119,43 @@ describe("boss separado por expansão", () => {
 		expect(ids.length).toBeGreaterThan(0);
 		expect(ids.every((id) => getExpansionCardMetadata(id)?.expansionId === "fornalha-sombria")).toBe(true);
 	});
+	it("permite heróis de ambas as expansões e isola os decks pelo boss", () => {
+		const chosen = ["hero_crimson_barbarian", "hero_white_ashes_sister"];
+		for (const [bossId, expansionId] of [
+			["boss_azhakar", "fornalha-sombria"],
+			["boss_great_cauldron_witch", "torre-grande-bruxa-caldeirao"],
+		] as const) {
+			const state = handleStartGame(testEngine,
+				createInitialGameState({ heroCardIds: chosen, bossCardId: bossId }), {
+					heroCardIds: chosen, bossCardId: bossId, difficulty: "normal",
+					seed: 123, deferInitialRoomReveal: true,
+				});
+			expect(gameOf(state).bossCardId).toBe(bossId);
+			expect(gameOf(state).heroes.map((hero) => hero.cardId)).toEqual(chosen);
+			const decks = decksOf(state);
+			for (const deck of [decks.dungeonDeck, decks.enemyDeck, decks.itemDeck, decks.artifactDeck]) {
+				expect(deck.available.length).toBeGreaterThan(0);
+				expect(deck.available.every((id) => getExpansionCardMetadata(id)?.expansionId === expansionId)).toBe(true);
+			}
+		}
+	});
+
+	it("inicia a primeira sala de todas as expansões sem derrota imediata", () => {
+		const heroCardIds = ["hero_crimson_barbarian"];
+		for (const pack of getEnabledExpansions()) {
+			const boss = getBoss(pack.id);
+			expect(boss, pack.id).toBeDefined();
+			if (!boss) continue;
+			const state = handleStartGame(
+				testEngine,
+				createInitialGameState({ heroCardIds, bossCardId: boss.id }),
+				{ heroCardIds, bossCardId: boss.id, difficulty: "normal", seed: 123 },
+			);
+			expect(gameOf(state).status, pack.id).not.toBe("DEFEAT");
+			const roomId = gameOf(state).currentRoom?.cardId;
+			expect(roomId, pack.id).toBeDefined();
+			expect(getExpansionCardMetadata(roomId ?? "")?.expansionId, pack.id).toBe(pack.id);
+		}
+	});
+
 });

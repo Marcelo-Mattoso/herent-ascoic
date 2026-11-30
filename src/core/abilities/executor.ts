@@ -1,5 +1,5 @@
-import { HERO_ABILITY_IDS } from "../data/heroAbilityIds";
 import { guardPassed, markSkillGuardUsed } from "../triggers/engine";
+import { recordAbilityExecution, effectKinds } from "./trace";
 import { emit } from "../events/bus";
 import type { AbilityGrant } from "../data/abilityTypes";
 import { drainStack } from "../effects/resolver";
@@ -24,7 +24,7 @@ import { checkCosts, payCosts } from "../../engine/cost";
 import { awakeningCost, lifeCostOf } from "./costs";
 import type { GameEngine } from "../gameEngine";
 
-import { deckOf, decksOf, heroOf, withDecks } from "../state/access";
+import { deckOf, decksOf, heroOf, pendingSkillChoiceOf, withDecks } from "../state/access";
 import { gameOf, withGame } from "../../engine/state";
 export type AbilityGrantSourceKind =
 	| "hero"
@@ -46,6 +46,8 @@ export interface AbilityGrantExecution {
 	readonly grant: AbilityGrant;
 	readonly triggeredBy: string;
 	readonly consumeFromPendingReward?: boolean;
+	/** Dice reactions consume their charge only after SELECT_DIE applies a valid result. */
+	readonly deferUsage?: boolean;
 	readonly targetIds?: readonly string[];
 	readonly value?: number | string | null;
 	readonly context?: SkillContext;
@@ -211,7 +213,7 @@ function consumeSource(
 		});
 }
 
-function markGrantUsed(engine: GameEngine,
+export function markGrantUsed(engine: GameEngine,
 	state: GameState,
 	source: AbilityGrantSource,
 	grant: AbilityGrant,
@@ -294,6 +296,7 @@ export function executeAbilityGrant(engine: GameEngine,
 	const skillCtx = {
 		...context,
 		triggeredBy,
+		sourceCardId: source.cardId,
 		sourceHeroId: source.sourceHeroId,
 		sourceEnemyId: source.sourceEnemyId,
 		targetHeroIds: targetIds.filter((id) => gameOf(next).heroes.some((hero) => hero.id === id)),
@@ -324,10 +327,34 @@ export function executeAbilityGrant(engine: GameEngine,
 				} }));
 		}
 	}
-	next = markGrantUsed(engine, next, source, grant);
-	if (grant.activation.actionCost === "consume_hero_action" && source.sourceHeroId) {
-		next = ActivationTracker.endHeroTurn(next, source.sourceHeroId);
+	if (!request.deferUsage && !pendingSkillChoiceOf(next)) next = markGrantUsed(engine, next, source, grant);
+	const definition = skillById(engine, grant.abilityId);
+	// O custo da habilidade do herói não se transfere a um item que reutiliza
+	// o mesmo efeito. Para itens/artefatos, vale apenas o custo da concessão.
+	const actionCost = source.kind === "hero"
+		? definition?.action_cost ?? grant.activation.actionCost
+		: grant.activation.actionCost;
+	// A escolha e a seleção do dado são decisões posteriores: só a confirmação
+	// efetiva do efeito pode consumir a ação de quem o preparou.
+	if (!request.deferUsage && !pendingSkillChoiceOf(next) &&
+		!gameOf(next).combat?.pendingDiceSelection) {
+		next = ActivationTracker.chargeAbilityAction(
+			next, source.sourceHeroId, grant.abilityId, actionCost, {
+				attackerHeroId: gameOf(next).combat?.lastRoll?.heroId,
+			},
+		);
 	}
+  next = recordAbilityExecution(state, next, {
+    abilityId: ability.id,
+    grantId: grant.id,
+    sourceCardId: source.cardId,
+    ...(source.sourceHeroId || source.sourceEnemyId ? { sourceEntityId: source.sourceHeroId ?? source.sourceEnemyId } : {}),
+    trigger: triggeredBy,
+    targets: [...targetIds],
+    declaredKinds: effectKinds(ability.effect),
+    outcome: pendingSkillChoiceOf(next) || gameOf(next).combat?.pendingDiceSelection
+      ? "pending_choice" : "executed",
+  });
 	return appendAlphaLog(next,
 		`Habilidade ${skillName(engine, ability.id)} ativada por ${cardName(engine, source.cardId)} (${source.sourceHeroId ?? source.sourceEnemyId ?? "grupo"}); evento ${triggeredBy}; alvos [${targetIds.join(", ") || "nenhum"}]; parâmetros ${JSON.stringify(params)}.`);
 }
@@ -338,7 +365,12 @@ export function resolveManualGrantTarget(engine: GameEngine,
 	grant: AbilityGrant,
 	targetIds?: readonly string[],
 ) {
-	const sourceId = source.sourceHeroId ?? source.sourceEnemyId;
+	// Group artifacts may have no bearer. Use an active hero only to resolve
+	// targeting: do not turn the artifact into a hero-owned cooldown or cost.
+	const sourceId = source.sourceHeroId ?? source.sourceEnemyId ??
+		(source.kind === "artifact"
+			? gameOf(state).heroes.find((hero) => hero.status === "active")?.id
+			: undefined);
 	if (!sourceId)
 		return { kind: "unavailable" as const, reason: "Fonte sem entidade." };
 	return resolveManualSkillTarget(engine, state, targeting(engine, grant), sourceId, targetIds);
@@ -442,7 +474,11 @@ export function eventGrantMatchesContext(
 		event === "evt_destroy" ||
 		event === "evt_kill"
 	) {
-		if (event === "evt_roll" && candidate.grant.abilityId === HERO_ABILITY_IDS.power_supreme_rift_rune) {
+		// Roll powers targeting any participant may react to an allied roll.
+		// Self-only dice skills (e.g. Lunar Spark) remain restricted to the roller.
+		if (event === "evt_roll" &&
+			candidate.grant.activation.targeting?.targetType === "tgt_target" &&
+			candidate.grant.activation.targeting?.affectObject === "obj_all") {
 			return Boolean(ctx.targetHeroIds?.length);
 		}
 		return heroId === ctx.sourceHeroId;

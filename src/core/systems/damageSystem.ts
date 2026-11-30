@@ -20,12 +20,18 @@ import {
 } from "../state/blockHelpers";
 import type { GameState } from "../state/gameState";
 import { cardName, type GameEngine } from "../gameEngine";
+import { recordPoisonDamage } from "../rules/poisonTelemetry";
+import { collectHeroRoomDamageReductionsFromItems, totalItemValue } from "../rules/itemEffects";
 
 import { enemyOf, heroOf, statOf, withEnemyRecord, withEntityRetired, withHeroRecord, withUnitStats, withWorld, worldOf, pendingTriggerInterruptOf, pendingSkillChoiceOf, pendingSkillTargetOf } from "../state/access";
 import { gameOf, withGame } from "../../engine/state";
 export interface DamageOptions {
 	readonly sourceId?: EntityId;
+	/** Origem declarada do tick de veneno, sem alterar o sourceId virtual de combate. */
+	readonly poisonOrigin?: string;
 	readonly damageType?: DamageType;
+	/** Proveniência do efeito, independente do tipo de dano (físico, mágico etc.). */
+	readonly origin?: "room";
 	/** Apenas associação visual com uma investida extra já resolvida. */
 	readonly extraAttackId?: number;
 	/** Interno: evita reabrir a mesma janela ao retomar uma decisão pendente. */
@@ -261,6 +267,10 @@ export function applyDamage(engine: GameEngine,
 	) {
 		return state;
 	}
+	const poisonTickToHero = opts?.sourceId === "poison" && opts?.damageType === "condition" &&
+		gameOf(state).heroes.some((hero) => hero.id === targetId);
+	const poisonTickToEnemy = opts?.sourceId === "poison" && opts?.damageType === "condition" &&
+		gameOf(state).activeEnemies.some((enemy) => enemy.id === targetId);
 	const sourceId = opts?.sourceId ?? "system";
 	const damageType = opts?.damageType ?? "physical";
 
@@ -284,9 +294,13 @@ export function applyDamage(engine: GameEngine,
 					-getModifierTotal(worldOf(s1), targetId, "purple_damage_taken"),
 				)
 			: 0;
+	const roomTarget = opts?.origin === "room" ? heroOf(s1, targetId) : undefined;
+	const roomReduction = roomTarget && roomTarget.status === "active"
+		? Math.max(0, totalItemValue(collectHeroRoomDamageReductionsFromItems(engine, roomTarget, s1)))
+		: 0;
 	const finalAmount =
 		opts?.resolvedAmount === undefined
-			? Math.max(0, amountAfterBus - purpleReduction)
+			? Math.max(0, amountAfterBus - purpleReduction - roomReduction)
 			: amountAfterBus;
 	const lifeBeforeDamage = currentLife(s1, targetId);
 	if (
@@ -341,6 +355,8 @@ export function applyDamage(engine: GameEngine,
 		0,
 		(lifeImmediatelyBeforeApply ?? 0) - (currentLife(s2, targetId) ?? 0),
 	);
+	if (appliedAmount > 0 && (poisonTickToHero || poisonTickToEnemy))
+		s2 = recordPoisonDamage(s2, opts?.poisonOrigin ?? "unknown/poison", poisonTickToHero, appliedAmount);
 	if (appliedAmount > 0) {
 		const previous = gameOf(s2).damageFeedback ?? [];
 		const side = heroOf(s2, targetId) ? ("hero" as const) : ("enemy" as const);

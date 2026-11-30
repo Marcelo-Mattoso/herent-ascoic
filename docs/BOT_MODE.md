@@ -1,114 +1,81 @@
-# Modo bot — plano
+# Bots de playtest — três perfis especializados
 
-Status: F1 implementada em modo headless (`tools/bot/`); o modo com interface gráfica descrito abaixo continua planejado.
+> Estado da branch `codex/bots-aprendizado-perfis-20261123`, 23/11/2026. A revisão implementa **três perfis** e mantém as execuções extensas exclusivamente locais. Nenhum teste, build ou treino completo foi executado como parte desta alteração.
 
-## F1 — bot headless (implementado)
+## Visão geral
 
-`npm run bot -- --games N --seed S --max-steps M` joga partidas direto no reducer, reutilizando a política de `tools/golden/lib.ts`. Seeds derivadas (`S + i`) definem heróis, dificuldade e escolhas. Invariantes por action em `tools/bot/invariants.ts`: exceção no dispatch, serialização JSON, vida em [0, máx], pilha de efeitos drenada, duplicação de cartas, ação legal existente, repetição sem progresso e limite de passos. Falhas vão para `tools/bot/runs/<timestamp>/falha-seed-N/` (`replay.json`, `violation.json`, `state.json`, `view.json`, `eventLog.json`); reexecute com `npm run bot -- --replay <replay.json>`.
+| Perfil | Missão | Aprendizado |
+| --- | --- | --- |
+| **Power Player** (`power-player`) | Vencer, sobreviver e, entre vitórias, reduzir ações e desperdícios | Pesos por herói/contexto e combos validados por A/B |
+| **Casual** (`casual`) | Simular jogador comum com heurísticas limitadas e decisões aleatórias eventuais | Não aprende; decisões com seed reproduzível |
+| **Explorer** (`explorer`) | Priorizar ações incomuns, ampliar cobertura e encontrar defeitos | Contadores durante a sessão; corpus persistente no modo de investigação |
 
-## Objetivo
+**Speedrunner e Random foram absorvidos**, não são mais valores aceitos de `--profile`. A intenção de velocidade integra o Power Player e a seleção aleatória eventual integra o Casual. O **Caçador de Bugs não é perfil adicional**: ele usa o ranking adversarial do Explorer em modo de investigação com corpus, invariantes e replays.
 
-`npm run bot` abre a tela normal do jogo num navegador visível e um bot joga sozinho, em loop, como um jogador humano que escolhe ao acaso. O objetivo dele é vencer. Cada partida gera um replay; qualquer quebra gera screenshot e diagnóstico numa pasta da execução.
+`BOT_PROFILES` em `tools/bot/profiles.ts` determina a lista do benchmark; `src/data/soloPolicy.json` guarda apenas treinamento relevante ao Power Player. O motor de regras continua a única autoridade para ações válidas e alterações de estado.
 
-Não substitui os testes de cenário (calculado × esperado). O bot encontra quebras; os cenários provam cálculos.
+## Comandos locais
 
-## Comportamento
+```bash
+npm run bot -- --games 100 --seed 1 --profile casual
+npm run bot -- --games 100 --seed 1 --profile power-player
+npm run bot -- --games 100 --seed 1 --profile explorer
 
-1. Abre o jogo, clica **JOGAR**.
-2. Escolhe de 1 a 4 heróis aleatórios e clica **Iniciar partida**.
-3. Em cada momento, lê as ações legais do core, sorteia uma (seed do bot) e a executa **pela interface**: clique, arrasto, popover de inventário.
-4. Ao vencer ou perder: exporta o replay, volta ao menu, começa outra partida.
-5. Repete até Ctrl+C, fechar a janela ou atingir `--games N`.
+# Bot visual: iniciar npm run dev em outro terminal
+npm run bot:screen -- --profile power-player --heroes barbarian,cleric,mage --difficulty normal --pause 800
 
-Política inicial: aleatória com leve preferência por progredir (atacar, avançar sala, usar skill disponível), para chegar ao chefe com frequência razoável.
-
-## Saída
-
-```
-bot-runs/<AAAA-MM-DD_HHMMSS>/
-  summary.json                  # partidas, vitórias, derrotas, falhas, seed do bot
-  game-0001/replay.json
-  game-0002/replay.json
-  game-0003-FAIL/
-    replay.json
-    journal.json                # Diário do motor
-    state.json                  # GameState interno no momento da falha
-    screenshot.png
-    reason.txt                  # motivo legível + ação tentada + passo
-    console.log
+# Prévia sem partidas
+npm run bot:train-solo -- --dry-run
+npm run bot:explore -- --dry-run
 ```
 
-`bot-runs/` entra no `.gitignore`.
+O comando `bot:explore` executa `tools/bot/discovery/bugHunter.ts`. `bot:bug-hunt` é mantido como **alias de compatibilidade** para rotinas antigas. A saída continua `bug-hunt-report.json` e o corpus `tools/bot/runs/bug-hunter-corpus.json`; manter essas rotas preserva histórico e procedimentos existentes.
 
-## Falhas detectadas
+## Treinar o Power Player unificado
 
-| Falha | Critério |
-|---|---|
-| Travou | Partida não terminou e não há ação legal |
-| Ação sem interface | Ação legal no core sem elemento visível/habilitado na tela |
-| Ação rejeitada | Interface executou a ação e o estado não mudou / log de rejeição |
-| Erro | Exceção ou `console.error` no navegador |
-| Transição inválida | Erro de `assertTransition` |
-| Invariante | Vida fora de 0..máx, pilha de efeitos não vazia ao fim da ação, modificador órfão |
-| Sem progresso | N ações seguidas sem mudança relevante, ou limite de passos por partida |
+```bash
+# Primeiro, prévia e diagnóstico SEM alterar a política publicada
+npm run bot:train-solo -- --dry-run
+npm run bot:train-solo -- --focus all --max-heroes 4 --max-contexts 12 --max-features 6 --runs 2 --validate-runs 8 --epochs 1
 
-Na falha, a partida é abandonada e o loop segue com a próxima.
+# Treino com promoção OPT-IN, apenas se validação A/B comprovar melhora
+npm run bot:train-solo -- --focus all --max-heroes 4 --max-contexts 12 --max-features 9 --runs 3 --validate-runs 16 --epochs 2 --promote
+```
 
-## Peças
+O `--profile` do treinador aceita apenas `power-player` e pode ser omitido. Focos: `all`, `skills`, `items` ou `powers`. A lista de heróis é rotacionada por `--seed`; `--hero` restringe a um ID e `--all-heroes` amplia a cobertura. O algoritmo distribui características entre heróis. `--epochs` investiga seeds de treino diferentes e nunca usa as seeds de validação reservadas.
 
-### 1. Core — ações legais
+**Gate de promoção:** pelo menos 40 pares A/B, nenhuma violação adicional, ganho estatisticamente suficiente de vitórias (>=4 e McNemar corrigido >=6,64) **ou** economia >=5% de passos entre pelo menos oito vitórias compartilhadas, sem redução de vitórias. Precisa superar tanto a política adaptativa anterior quanto a publicada. `validationByHero` e `perHeroSafe` impedem promover uma mudança que piore claramente um único herói. **Uma derrota mais rápida não vale como ganho.**
 
-Preencher `availableActions` em `src/core/projection/aiView.ts` (hoje esqueleto) com ações concretas e parâmetros: escolher herói/alvo, atacar, usar skill/poder/item, escolhas pendentes (alvo, dado, `i_choose_one`), recompensa, inventário, fluxo de sala e chefe. Fonte: as mesmas regras que o reducer usa e `abilityActionsByHero` já projetado. Sem lógica duplicada na UI ou no bot.
+Arquivos em `tools/bot/runs/solo-train-*/power-player/`: `solo-training-report.json`, `solo-policy-candidate.json`, `item-drop-observations.json`. A contagem de itens é **frequência observada**, não evidência causal de chance de drop; intervalos Wilson alertam para amostras pequenas. O catálogo versionado só muda quando `--promote` passar por todos os gates.
 
-Teste de contrato: para estados variados, toda ação listada é aceita pelo reducer sem erro.
+## Explorer: investigar profundamente
 
-### 2. Ponte dev na página
+```bash
+npm run bot:explore -- --runs 3 --max-scenarios 24 --max-steps 750
+npm run bot:explore -- --hero hero_crimson_rune_mage --difficulty normal --runs 5
+npm run bot:explore -- --reset-corpus --dry-run
+```
 
-Em `import.meta.env.DEV`, junto ao `__dispatch` já existente em `src/ui/store/gameStore.ts`, expor somente leitura:
+`scoreMoves(..., "explorer")` agora utiliza a mesma priorização adversarial do Caçador de Bugs: ações raras, habilidades, itens, reações, escolhas e dados competem com ações usuais; o ranking é reprodutível por seed. No bot headless normal, a memória de uso é por sessão. Em `bot:explore`, as execuções compartilham e preservam o corpus de cobertura e seeds de regressão **entre chamadas**, invalidando-o quando o fingerprint do catálogo muda.
 
-- `__botView()` → `aiView(state)` (ações legais) + status;
-- `__debugState()` → `GameState` para diagnóstico;
-- `__exportReplay()` → JSON de `buildReplayPackage`;
-- `__exportJournal()` → JSON do Diário.
+A investigação não altera regras, atributos nem estratégias de vitória. `blocker` representa invariantes ou ações ofertadas pelo core rejeitadas; `investigate` identifica suspeitas que precisam de reprodução. As sequências exatas de ações e as seeds são preservadas para replay.
 
-O bot nunca usa `__dispatch`: decide pela ponte, age pela interface.
+## Benchmark e audit: volume controlado
 
-### 3. Mapa ação → interface
+`tools/bot/dungeonBenchmark.ts` conserva `runs: 10`, `maxSteps: 1000` e as cinco dificuldades. Os perfis passam de **5 para 3**, sem compensar com mais seeds. A quantidade é calculada dinamicamente:
 
-`tools/bot/uiActions.ts`: para cada tipo de ação, como executá-la na tela, usando `data-tutorial-anchor` existentes e `data-testid` novos onde faltar (cartas de inimigo/herói por id, botões de skill/poder/item, opções de escolha, recompensa). Se o elemento não existe ou está desabilitado → falha "ação sem interface".
+```text
+partidas = heróis habilitados × expansões com chefe × 3 perfis × 5 dificuldades × 10 seeds
+```
 
-### 4. Runner
+Portanto o benchmark que antes gerava aproximadamente **12.000** partidas passa a gerar aproximadamente **7.200** com o mesmo catálogo; não houve aumento de volume nem mudança de regras. É uma redução natural da matriz. Relatórios antigos com cinco perfis continuam sendo *históricos*, e não devem ser comparados diretamente aos atuais sem considerar a mudança de políticas.
 
-`tools/bot/run.ts` com Playwright (já instalado), fora da suíte `e2e/`:
+`npm run audit` continua rodando habilidades, leveling completo e uma amostra **curta** do Explorer investigativo (`bot:explore`). `AUDIT_BUG_HUNT=0` desativa somente a última fase. O treinamento de pesos não ocorre dentro do audit e continua fora do CI/CD.
 
-- sobe o Vite como o `playwright.config.ts` faz (porta própria);
-- loop de partidas, loop de passos, checagens, gravação da pasta;
-- `package.json`: `"bot": "vite-node tools/bot/run.ts"` (ou `node` + tsx, conforme funcionar com Playwright).
+## Preparação para futuras fases
 
-Opções:
+A ideia de produto é chegar a **seis fases e um chefe final**. Hoje o jogo possui três pacotes habilitados, cada um com chefe próprio. A campanha de seis fases e seu chefe final **ainda não foram implementados aqui**.
 
-| Opção | Padrão | Efeito |
-|---|---|---|
-| `--games N` | infinito | Para após N partidas |
-| `--seed S` | aleatória | Seed das decisões do bot (registrada no summary) |
-| `--speed slow\|normal\|fast` | normal | Pausa entre ações |
-| `--headless` | não | Sem janela |
-| `--max-steps N` | 2000 | Limite de passos por partida |
+Não fixar o número de expansões nem de heróis nos bots: o benchmark descobre pacotes via `getEnabledExpansions()` e chefes por `getBoss(expansionId)`. Ao introduzir fases de campanha sem chefes individuais e um chefe final compartilhado, será preciso criar um plano de execução diferente do benchmark atual de **uma expansão + seu chefe**, em vez de improvisar novos casos ou multiplicar seeds silenciosamente. Preservar proveniência, seeds reprodutíveis e separação entre playtest de fase e campanha integral.
 
-### 5. Revalidar replays
-
-`npm run bot -- --check bot-runs/<pasta>`: reexecuta cada `replay.json` pelo core sem interface e confere que o estado final bate com o salvo. Detecta perda de determinismo.
-
-## Ordem de entrega
-
-1. Ações legais no core + teste de contrato.
-2. Ponte dev + `data-testid` faltantes.
-3. Runner com uma partida até o fim, sem gravação.
-4. Loop, pasta de execução, replays, detecção de falhas e screenshot.
-5. `--check` dos replays.
-
-## Fora do escopo agora
-
-- Política "inteligente" (heurística forte, busca).
-- Estatísticas de balanceamento (taxa de vitória por herói etc.) — o `summary.json` pode crescer depois.
-- Botão de modo bot dentro do jogo.
+Veja [guia do Desbravador](../tools/bot/discovery/README.md) e [guia do bot](../tools/bot/README.md).

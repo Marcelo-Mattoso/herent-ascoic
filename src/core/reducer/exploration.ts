@@ -14,6 +14,7 @@ import { MAX_ROOM_ENEMIES } from "../rules/encounterLimits";
 
 import { applyDeclaredPassiveBlocks } from "../skills/applyPassiveBlocks";
 import { resolveSkillWindow } from "../skills/resolveSkillWindow";
+import { reconcileEquipmentMaximumLife } from "../rules/equipmentLife";
 import { renderSkillLabel } from "../skills/renderLabel";
 import { ActivationTracker } from "../state/activation";
 import { removeBlocksForSource } from "../state/blockHelpers";
@@ -28,14 +29,51 @@ import { dungeonRecoveryCost, expansionOf, cardById, cardName, cardsOfType, skil
 
 import { refRequirementMet } from "../gameEngine";
 import type { GameEngine, GameHandler } from "../gameEngine";
-import { awakeningOf, dealDecksInto, deckOf, decksOf, discardDeckTop, isStatComponent, recordOfEnemy, shuffleDeck, spawnEnemy, withDecks, withWorld, withoutStaleEnemies, worldOf, pendingTriggerInterruptOf, pendingSkillChoiceOf, pendingSkillTargetOf, withPaused, withEffectStack } from "../state/access";
+import { awakeningOf, dealDecksInto, deckOf, decksOf, discardDeckTop, isStatComponent, recordOfEnemy, shuffleDeck, spawnEnemy, withDecks, withWorld, withoutStaleEnemies, worldOf, pendingTriggerInterruptOf, pendingSkillChoiceOf, pendingSkillTargetOf, withPendingSkillChoice, withPaused, withEffectStack } from "../state/access";
 import { gameOf, withGame } from "../../engine/state";
 const DUNGEON_ROOM_COPIES = 2;
 
+/** Sala inicial obrigatoriamente de 0 XP; segunda sala também sem elites. */
+const EASY_ROOM_COUNT = 2;
+const ELITE_UNLOCK_ROOM = 5;
+function isRoomAvailableAtDepth(engine: GameEngine, id: string, roomNumber: number): boolean {
+	const card = cardById(engine, id);
+	if (!card || (card.type !== "room" && card.type !== "subboss_room")) return false;
+	// Salas que invocam miniboss e salas especiais ficam reservadas para a quinta sala.
+	if (roomNumber < ELITE_UNLOCK_ROOM &&
+		(card.type === "subboss_room" || card.specialCreatureId || (card.xp ?? 0) >= 3)) return false;
+	// A primeira sala, inclusive em reinícios e após consumo parcial do deck,
+	// deve ser a de 0 XP; não basta ter uma sala fácil disponível.
+	if (roomNumber === 1)
+		return card.type === "room" && (card.xp ?? 0) === 0 &&
+			card.enemiesByPlayers[0] <= 1;
+	if (roomNumber <= EASY_ROOM_COUNT)
+		return card.type === "room" && card.enemiesByPlayers[0] <= 1 &&
+			(card.xp ?? 0) <= 1;
+	return true;
+}
+
+function isCreatureAvailableAtDepth(engine: GameEngine, id: string, roomNumber: number): boolean {
+	const card = cardById(engine, id);
+	if (!card || card.type !== "creature") return false;
+	// Apenas criaturas de entrada nas salas 1 e 2.
+	if (roomNumber <= EASY_ROOM_COUNT) return (card.xp ?? 0) <= 1;
+	// Criaturas difíceis só começam a aparecer a partir da quinta sala.
+	return roomNumber >= ELITE_UNLOCK_ROOM || (card.xp ?? 0) < 3;
+}
+
 export function buildDungeonRoomDeck(engine: GameEngine, expansionId?: string): string[] {
-	return cardsOfType(engine, "room")
-		.filter((card) => !expansionId || expansionOf(engine, card.id) === expansionId)
-		.flatMap((card) => Array.from({ length: DUNGEON_ROOM_COPIES }, () => card.id));
+	const belongsToExpansion = (id: string) => !expansionId || expansionOf(engine, id) === expansionId;
+	// Duas cópias por sala comum; cada sala de subchefe entra UMA vez.
+	// As cartas de subboss_room não podem ficar inacessíveis no catálogo.
+	return [
+		...cardsOfType(engine, "room")
+			.filter((card) => belongsToExpansion(card.id))
+			.flatMap((card) => Array.from({ length: DUNGEON_ROOM_COPIES }, () => card.id)),
+		...cardsOfType(engine, "subboss_room")
+			.filter((card) => belongsToExpansion(card.id))
+			.map((card) => card.id),
+	];
 }
 
 export function handleRevealRoom(engine: GameEngine, state: GameState): GameState {
@@ -62,8 +100,13 @@ function drawRandomDungeonRoom(engine: GameEngine,
 	}
 
 	const shuffledState = shuffleDeck(state, "dungeonDeck");
-	const [roomId, ...remaining] = deckOf(shuffledState, "dungeonDeck").available;
-	const card = cardById(engine, roomId as string);
+	const shuffled = deckOf(shuffledState, "dungeonDeck").available;
+	const roomNumber = gameOf(state).roomsCleared + 1;
+	const chosenIndex = shuffled.findIndex((id) => isRoomAvailableAtDepth(engine, id, roomNumber));
+	if (chosenIndex < 0) return handleNoEligibleDungeonRoom(shuffledState);
+	const roomId = shuffled[chosenIndex]!;
+	const remaining = [...shuffled.slice(0, chosenIndex), ...shuffled.slice(chosenIndex + 1)];
+	const card = cardById(engine, roomId);
 	if (!card || (card.type !== "room" && card.type !== "subboss_room"))
 		return state;
 
@@ -203,6 +246,15 @@ function handleRevealSubbossRoom(engine: GameEngine,
 	);
 }
 
+function handleNoEligibleDungeonRoom(state: GameState): GameState {
+	const roomNumber = gameOf(state).roomsCleared + 1;
+	const remaining = deckOf(state, "dungeonDeck").available.length;
+	return log(
+		withGame(state, (prevGame) => ({ ...prevGame, status: "DEFEAT" })),
+		`[ERRO] Não há sala elegível para a posição ${roomNumber}, embora existam ${remaining} cartas no deck de dungeon. Verifique os requisitos de progressão e as salas da expansão.`,
+	);
+}
+
 function handleDungeonDeckEmpty(engine: GameEngine, state: GameState): GameState {
 	const { discarded } = deckOf(state, "dungeonDeck");
 	if (gameOf(state).groupXp >= dungeonRecoveryCost(engine, gameOf(state).difficulty) && discarded.length > 0) {
@@ -267,15 +319,50 @@ export function handleSpawnEnemies(engine: GameEngine, state: GameState): GameSt
 		);
 	}
 
-	const { available, discarded } = deckOf(state, "enemyDeck");
+	const { available, discarded, removed } = deckOf(state, "enemyDeck");
 	const drawn: string[] = [];
-	const remaining = [...available];
-
-	for (let i = 0; i < regularCount && remaining.length > 0; i++) {
-		drawn.push(remaining.shift() as string);
-	}
-
+	let remaining = [...available];
 	let rng = gameOf(state).rng;
+	let reshuffleCount = 0;
+
+	// O baralho de criaturas não recebe descartes ao final dos combates: as
+	// instâncias compradas saem do deck. Quando acabar, reconstruímos o monte
+	// com todas as criaturas elegíveis da expansão do chefe da partida.
+	// Respeitamos o monte ainda disponível antes de iniciar um novo ciclo.
+	const roomNumber = gameOf(state).roomsCleared + 1;
+	// As salas comuns de 3 XP não invocam subchefes: representam encontros
+	// de elite com criaturas fortes (3 XP). Pelo menos 1 no solo, 2 em grupo.
+	const eliteRequired = roomCard?.type === "room" && (roomCard.xp ?? 0) === 3
+		? Math.min(regularCount, activeHeroesCount === 1 ? 1 : 2)
+		: 0;
+	for (let i = 0; i < regularCount; i++) {
+		const mustBeElite = i < eliteRequired;
+		const eligible = (id: string) => {
+			if (!isCreatureAvailableAtDepth(engine, id, roomNumber)) return false;
+			const card = cardById(engine, id);
+			return card?.type === "creature" && (!mustBeElite || card.xp === 3);
+		};
+		let eligibleIndex = remaining.findIndex(eligible);
+		if (eligibleIndex < 0) {
+			// Reconstitui apenas criaturas elegíveis desta expansão e profundidade.
+			// Para vagas de elite, o reembaralhamento também exige XP 3.
+			const expansionId = expansionOf(engine, gameOf(state).bossCardId);
+			const removedIds = new Set(removed);
+			const creatureIds = cardsOfType(engine, "creature")
+				.filter((card) => expansionOf(engine, card.id) === expansionId &&
+					!removedIds.has(card.id) && eligible(card.id))
+				.map((card) => card.id);
+			if (creatureIds.length === 0) break;
+			const shuffled = shuffleRng(creatureIds, rng);
+			remaining = [...remaining, ...shuffled.value];
+			rng = shuffled.next;
+			reshuffleCount++;
+			eligibleIndex = remaining.findIndex(eligible);
+		}
+		if (eligibleIndex < 0) break;
+		const [id] = remaining.splice(eligibleIndex, 1);
+		if (id) drawn.push(id);
+	}
 	const enemies: ReturnType<typeof createEnemyFromCard>["enemy"][] = [];
 	for (const id of drawn) {
 		const card = cardById(engine, id);
@@ -297,8 +384,11 @@ export function handleSpawnEnemies(engine: GameEngine, state: GameState): GameSt
 		rng = next;
 	}
 	state = withGame(state, (prevGame) => ({ ...prevGame, rng }));
+	if (reshuffleCount > 0) {
+		state = log(state, "Criaturas disponíveis nesta etapa reembaralhadas.");
+	}
 
-	// Baralho de criaturas esgotado: sem isso o combate abriria sem alvo e travaria.
+	// Se a expansão não tiver criaturas elegíveis, não abrir combate sem alvos.
 	if (enemies.length === 0) {
 		return log(
 			withGame(state, (prevGame) => ({ ...prevGame, status: "REWARD_PHASE" })),
@@ -332,8 +422,8 @@ export function handleSpawnEnemies(engine: GameEngine, state: GameState): GameSt
 			...decksOf(state),
 			enemyDeck: {
 				available: remaining,
-				discarded,
-				removed: deckOf(state, "enemyDeck").removed,
+				discarded: reshuffleCount > 0 ? [] : discarded,
+				removed,
 			},
 		})), worldWithEnemies);
 	for (const enemy of enemies) {
@@ -433,7 +523,7 @@ function advanceToRandomDungeonRoom(engine: GameEngine,
 	exitsOverride?: number,
 ): GameState {
 	const exits = Math.max(1, exitsOverride ?? gameOf(state).currentRoom?.exits ?? 1);
-	const { available, discarded, removed } = deckOf(state, "dungeonDeck");
+	const { available } = deckOf(state, "dungeonDeck");
 	if (available.length === 0) return handleDungeonDeckEmpty(engine, state);
 	const discardTarget = exits >= 5 ? 2 : exits > 1 ? 1 : 0;
 
@@ -456,17 +546,67 @@ function advanceToRandomDungeonRoom(engine: GameEngine,
 	}
 
 	state = shuffleDeck(state, "dungeonDeck");
+	return finishDungeonPathDraw(engine, state, exits);
+}
+
+/** A escolha de caminhos deve vir antes do descarte e da entrada na sala. */
+function finishDungeonPathDraw(engine: GameEngine,
+	state: GameState,
+	exits: number,
+	selectedIndex?: number,
+): GameState {
 	let rng = gameOf(state).rng;
 	const shuffledAvailable = deckOf(state, "dungeonDeck").available;
+	const { discarded, removed } = deckOf(state, "dungeonDeck");
+	const discardTarget = exits >= 5 ? 2 : exits > 1 ? 1 : 0;
 
-	const drawn = shuffledAvailable.slice(0, exits);
-	const afterDraw = shuffledAvailable.slice(exits);
-	if (drawn.length === 0) return handleDungeonDeckEmpty(engine, state);
+	const roomNumber = gameOf(state).roomsCleared + 1;
+	const eligible = shuffledAvailable.filter((id) => isRoomAvailableAtDepth(engine, id, roomNumber));
+	const locked = shuffledAvailable.filter((id) => !isRoomAvailableAtDepth(engine, id, roomNumber));
+	const drawn = eligible.slice(0, exits);
+	const afterDraw = [...eligible.slice(exits), ...locked];
+	if (drawn.length === 0) return handleNoEligibleDungeonRoom(state);
 
-	const { value: shuffledDrawn, next: afterChoice } = shuffleRng(drawn, rng);
-	rng = afterChoice;
+	// A habilidade de exploração é passiva. Sem alternativas distintas,
+	// segue a escolha aleatória normal sem abrir qualquer modal.
+	if (selectedIndex === undefined && new Set(drawn).size >= 2) {
+		const illuminated = gameOf(state).heroes
+			.filter((hero) => hero.status === "active" &&
+				!ActivationTracker.isDisabled(state, "hero", hero.id))
+			.flatMap((hero) => skillsOf(engine, hero.cardId)
+				.filter((skill) => skill.def.effect?.some((node) => node.kind === "i_reveal_dungeon"))
+				.map((skill) => ({ hero, skillId: skill.ref.skillId })))
+			.at(0);
+		if (illuminated) {
+			return withPendingSkillChoice(
+				withGame(state, (game) => ({ ...game, paths: drawn })),
+				{
+					skillId: illuminated.skillId,
+					kind: "dungeon_path",
+					prompt: "Iluminar o Caminho: escolha a próxima sala.",
+					options: drawn.map((id, index) => ({
+						id: `path_${index}`,
+						label: cardName(engine, id),
+					})),
+					sourceHeroId: illuminated.hero.id,
+					sourceCardId: illuminated.hero.cardId,
+					context: { triggeredBy: "evt_room_reveal", value: exits },
+				},
+			);
+		}
+	}
+	if (selectedIndex !== undefined &&
+		(selectedIndex < 0 || selectedIndex >= drawn.length ||
+			JSON.stringify(gameOf(state).paths) !== JSON.stringify(drawn))) return state;
 
-	const [chosenId, ...unchosen] = shuffledDrawn;
+	// Quando o herói escolhe, a sala selecionada passa à frente; as demais
+	// ainda sofrem o descarte normal, sem voltar a sortear o caminho.
+	const shuffledDrawn = selectedIndex === undefined
+		? shuffleRng(drawn, rng)
+		: { value: [drawn[selectedIndex]!, ...drawn.filter((_, i) => i !== selectedIndex)], next: rng };
+	rng = shuffledDrawn.next;
+
+	const [chosenId, ...unchosen] = shuffledDrawn.value;
 	const discardCount =
 		gameOf(state).flags.dungeonDiscardPrevented && !gameOf(state).flags.discardDungeonLocked
 			? 0
@@ -506,7 +646,20 @@ function advanceToRandomDungeonRoom(engine: GameEngine,
 		next,
 		`Caminho sorteado em segredo: ${drawn.length} carta(s), ${discardedPaths.length} descarte(s).`,
 	);
-	return enterDungeonRoom(engine, next, card, nextAvailable, "Sala sorteada");
+	return enterDungeonRoom(engine, next, card, nextAvailable,
+		selectedIndex === undefined ? "Sala sorteada" : "Sala revelada");
+}
+
+/** Resolve a escolha real de sala feita por Iluminar o Caminho. */
+export function selectRevealedDungeonPath(engine: GameEngine,
+	state: GameState,
+	choice: string,
+	exits: number,
+): GameState {
+	if (!/^path_[0-9]+$/.test(choice) || gameOf(state).paths.length < 2) return state;
+	const index = Number(choice.slice("path_".length));
+	if (!Number.isSafeInteger(index) || index >= gameOf(state).paths.length) return state;
+	return finishDungeonPathDraw(engine, state, exits, index);
 }
 
 /** Retoma a abertura de caminhos depois de uma interrupção de descarte. */
@@ -585,7 +738,23 @@ export function handleRestartDungeon(engine: GameEngine,
 		!expansionId || expansionOf(engine, id) === expansionId;
 	const roomIds = buildDungeonRoomDeck(engine, expansionId);
 	const creatureIds = cardsOfType(engine, "creature").filter((c) => belongsToExpansion(c.id)).map((c) => c.id);
-	const itemIds = cardsOfType(engine, "item").filter((c) => belongsToExpansion(c.id)).map((c) => c.id);
+	// Recomeçar a masmorra não inicia outra partida: aliados descartados
+	// permanecem fora do deck. Aliados mantidos equipados também não são redistribuídos.
+	const priorRetired = gameOf(state).retiredAllyIds ?? [];
+	const keptAllyIds = keepEquipment
+		? gameOf(state).fledHeroes.flatMap((h) => h.activeItems.ally ? [h.activeItems.ally] : [])
+		: [];
+	const kept = new Set(keptAllyIds);
+	const droppedOnRestart = [
+		...gameOf(state).fledHeroes,
+		...gameOf(state).heroes,
+		...gameOf(state).defeatedHeroes,
+	].flatMap((h) => h.activeItems.ally ? [h.activeItems.ally] : [])
+		.filter((id) => !kept.has(id));
+	const retiredAllyIds = [...new Set([...priorRetired, ...droppedOnRestart])];
+	const absentAllies = new Set([...retiredAllyIds, ...keptAllyIds]);
+	const itemIds = [...cardsOfType(engine, "item"), ...cardsOfType(engine, "ally")]
+		.filter((c) => belongsToExpansion(c.id) && !absentAllies.has(c.id)).map((c) => c.id);
 	const artifactIds = cardsOfType(engine, "artifact").filter((c) => belongsToExpansion(c.id)).map((c) => c.id);
 
 	const restoredHeroes = gameOf(state).fledHeroes.map((h) => ({
@@ -596,7 +765,7 @@ export function handleRestartDungeon(engine: GameEngine,
 	}));
 
 	let next = log(
-		dealDecksInto(withWorld(withPaused(withEffectStack(beginRoom(engine, withGame(state, (prevGame) => ({ ...prevGame, status: "REVEAL_ROOM", heroes: restoredHeroes, defeatedHeroes: [], fledHeroes: [], activeEnemies: [], enemyGraveyard: [], currentRoom: null, paths: [], roomsCleared: 0, creaturesDefeated: 0, combat: createEmptyCombatState(), pendingRewards: [], flags: {}, blocks: {}, disabled: {}, tokens: {}, subbosses: { available: [], defeated: [] }, oncePer: { game: gameOf(state).oncePer.game } }))), createEmptyEffectStack()), null), worldWithPermanentEffects(worldOf(state), restoredHeroes)), {
+		dealDecksInto(withWorld(withPaused(withEffectStack(beginRoom(engine, withGame(state, (prevGame) => ({ ...prevGame, status: "REVEAL_ROOM", heroes: restoredHeroes, defeatedHeroes: [], fledHeroes: [], activeEnemies: [], enemyGraveyard: [], currentRoom: null, paths: [], roomsCleared: 0, creaturesDefeated: 0, combat: createEmptyCombatState(), pendingRewards: [], retiredAllyIds, flags: {}, blocks: {}, disabled: {}, tokens: {}, subbosses: { available: [], defeated: [] }, oncePer: { game: gameOf(state).oncePer.game } }))), createEmptyEffectStack()), null), worldWithPermanentEffects(worldOf(state), restoredHeroes)), {
 				dungeonDeck: roomIds,
 				enemyDeck: creatureIds,
 				itemDeck: itemIds,
@@ -605,6 +774,8 @@ export function handleRestartDungeon(engine: GameEngine,
 		`Masmorra reiniciada. ${keepEquipment ? "Equipamentos mantidos." : "Heróis voltam ao início."} `,
 	);
 
+	// Equipment dropped by a restart must also remove passive maximum-life bonuses.
+	next = reconcileEquipmentMaximumLife(engine, state, next);
 	for (const h of restoredHeroes) {
 		next = applyFullHeal(engine, next, h.id);
 	}
