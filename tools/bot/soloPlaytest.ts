@@ -20,7 +20,7 @@ export function renderSoloPlaytestMarkdown(report: DungeonReportData): string {
   ];
   const index = new Map(report.summaries.map(s => [
     [s.expansionId, s.profile, s.heroId, s.difficulty].join("|"), s,
-  ]));
+  ] as const));
   for (const expansion of report.options.expansions) {
     for (const profile of report.options.profiles) {
       result.push("## " + (report.expansionNames?.[expansion] ?? expansion) +
