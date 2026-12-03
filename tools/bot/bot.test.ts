@@ -18,7 +18,9 @@ describe("bot headless", () => {
 			const r = playGame(setupFromSeed(seed), MAX_STEPS);
 			expect(r.violation, `seed ${seed}`).toBeNull();
 		}
-	});
+	// The five full games can exceed 15s on a CI runner under V8 coverage.
+	// Preserve all seeds and their invariant checks; only extend this test's deadline.
+	}, 60_000);
 
 	it("reexecuta um replay com o mesmo desfecho", () => {
 		const seed = 1;
