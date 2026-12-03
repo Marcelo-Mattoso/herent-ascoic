@@ -8,6 +8,8 @@ function assertZones(state: GameState, where: string): void {
 	expect(zoneViolation(state.engine), where).toBeNull();
 }
 
+// Seed 8 needs more than the default 15s on some V8 coverage runners (~12.6s best run).
+// The 4,000-step budget and all invariant assertions remain unchanged.
 // Validate live legal flows, not actions persisted under obsolete combat rules.
 describe("instâncias em exatamente uma zona em partidas do bot", () => {
 	for (const seed of Array.from({ length: 30 }, (_, i) => i + 1)) {
@@ -16,6 +18,6 @@ describe("instâncias em exatamente uma zona em partidas do bot", () => {
 				assertZones(state, `seed ${seed} ${action.type}`),
 			);
 			expect(checkZones(result.final)).toBeNull();
-		});
+		}, seed === 8 ? 45_000 : undefined);
 	}
 });
