@@ -32,8 +32,16 @@ jobs:
         run: node --test scripts/verify-webp-assets.test.mjs scripts/prepare-hml-promotion.test.mjs
       - run: npm run i18n:audit -- --check
       - run: npm run lint
-      # Coverage already runs the complete Vitest suite; avoid executing it twice.
-      - run: npm run test:coverage -- --maxWorkers=2 --testTimeout=15000
+      # Full bot simulations and coverage belong to dev/hml, not publication.
+      # Direct PRs to main from branches other than hml still run the full gate.
+      - name: Full suite and core coverage (dev/hml and non-release PRs)
+        if: ${{ (github.event_name == 'pull_request' && (github.base_ref != 'main' || github.head_ref != 'hml' || github.event.pull_request.head.repo.full_name != github.repository)) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
+        run: npm run test:coverage -- --maxWorkers=2 --testTimeout=15000
+      # A validated hml release must still check code, build, assets and E2E,
+      # but does not replay heavy tools/bot and tools/golden simulations.
+      - name: Production source unit checks (no bot simulations)
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'hml' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+        run: npx vitest run src/ --maxWorkers=2 --testTimeout=15000
       - run: npm run build
       - run: npm run verify:build -- --base "$PAGES_BASE_PATH"
       - uses: actions/configure-pages@v6
